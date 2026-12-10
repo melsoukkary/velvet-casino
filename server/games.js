@@ -35,6 +35,78 @@ const round2 = (n) => Math.floor(n * 100) / 100;
 const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 const rouletteColor = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black');
 
+const ROULETTE_OUTSIDE = ['red', 'black', 'odd', 'even', 'low', 'high'];
+function rouletteValidate(list) {
+  if (!Array.isArray(list) || list.length === 0 || list.length > 60) throw new GameError('Place at least one bet.');
+  return list.map((x) => {
+    const type = String(x && x.type);
+    const amount = int(x.amount);
+    const value = x.value === undefined || x.value === null ? null : int(x.value);
+    if (!Number.isFinite(amount) || amount < 1) throw new GameError('Invalid chip amount.');
+    const ok =
+      (type === 'straight' && value >= 0 && value <= 36) ||
+      (['dozen', 'column'].includes(type) && value >= 1 && value <= 3) ||
+      ROULETTE_OUTSIDE.includes(type);
+    if (!ok) throw new GameError('Invalid roulette bet.');
+    return { type, value: ROULETTE_OUTSIDE.includes(type) ? null : value, amount };
+  });
+}
+function rouletteEval(bets, n) {
+  const color = rouletteColor(n);
+  let payout = 0, straightHit = false;
+  for (const x of bets) {
+    let m = 0;
+    switch (x.type) {
+      case 'straight': if (n === x.value) { m = 36; straightHit = true; } break;
+      case 'red': if (color === 'red') m = 2; break;
+      case 'black': if (color === 'black') m = 2; break;
+      case 'odd': if (n && n % 2 === 1) m = 2; break;
+      case 'even': if (n && n % 2 === 0) m = 2; break;
+      case 'low': if (n >= 1 && n <= 18) m = 2; break;
+      case 'high': if (n >= 19) m = 2; break;
+      case 'dozen': if (n && Math.ceil(n / 12) === x.value) m = 3; break;
+      case 'column': if (n && ((n - 1) % 3) + 1 === x.value) m = 3; break;
+    }
+    payout += x.amount * m;
+  }
+  return { payout, straightHit };
+}
+
+// ---------------------------------- Keno data --------------------------------
+// KENO[picks][hits] = multiplier. 40 numbers, 10 drawn. RTP 96–98.5% for every pick count.
+const KENO = {
+  1: [0, 3.9],
+  2: [0, 1.8, 4.9],
+  3: [0, 0, 2.8, 49],
+  4: [0, 0, 1.7, 9.8, 98],
+  5: [0, 0, 1.4, 3.9, 13.7, 382],
+  6: [0, 0, 0, 2.9, 8.8, 177, 697],
+  7: [0, 0, 0, 2, 6.9, 29, 392, 784],
+  8: [0, 0, 0, 2, 3.9, 10.8, 66, 392, 883],
+  9: [0, 0, 0, 2, 2.5, 4.9, 14.7, 98, 490, 980],
+  10: [0, 0, 0, 1.6, 2, 3.9, 6.9, 26, 98, 490, 980],
+};
+
+// ---------------------------------- Wheel data -------------------------------
+// 30 segments each. RTP: low 96%, medium 98.3%, high 98%.
+const seg = (pairs) => pairs.flatMap(([m, n]) => Array(n).fill(m));
+const spread = (arr) => { // interleave so equal values aren't bunched together
+  const out = []; const buckets = {};
+  for (const m of arr) (buckets[m] = buckets[m] || []).push(m);
+  const keys = Object.keys(buckets).sort((a, b) => buckets[b].length - buckets[a].length);
+  while (out.length < arr.length) for (const k of keys) if (buckets[k].length) out.push(Number(buckets[k].pop()));
+  return out;
+};
+const WHEEL = {
+  low: spread(seg([[1.5, 12], [1.2, 9], [0, 9]])),
+  medium: spread(seg([[0, 16], [1.5, 3], [2, 9], [3, 1], [4, 1]])),
+  high: [29.4, ...Array(29).fill(0)],
+};
+
+// ---------------------------------- Tower data -------------------------------
+const TOWER_LEVELS = 8;
+const TOWER = { easy: { tiles: 4, bombs: 1 }, medium: { tiles: 3, bombs: 1 }, hard: { tiles: 2, bombs: 1 } };
+
 // --------------------------------- Slots data --------------------------------
 // RTP with these weights/pays is about 96.6%.
 const SLOT_SYMBOLS = [
@@ -65,6 +137,8 @@ const PLINKO = {
 const CRASH_K = 0.00008; // multiplier = e^(K * ms): 2x at ~8.7s, 10x at ~29s
 const crashMultAt = (ms) => round2(Math.exp(CRASH_K * Math.max(0, ms)));
 const crashTimeFor = (m) => Math.log(m) / CRASH_K;
+// House edge ~1%: P(result >= m) = 0.99 / m. Used by Crash, Live Crash and Limbo.
+const crashPoint = () => Math.min(1000000, Math.max(1, Math.floor(99 / (1 - rFloat())) / 100));
 
 // ---------------------------------- Mines ------------------------------------
 function minesMult(gems, mines) {
@@ -118,7 +192,8 @@ function pokerEval(hand) {
 
 // =============================================================================
 
-function createEngine(cfg, achievements) {
+// hooks.onFinish(user, event) runs after every finished round (XP, tasks, live feed) and may return extra fields.
+function createEngine(cfg, achievements, hooks = {}) {
   function takeBet(user, amount) {
     const bet = int(amount);
     if (!Number.isFinite(bet) || bet < cfg.minBet) throw new GameError(`Minimum bet is ${cfg.minBet}.`);
@@ -150,8 +225,10 @@ function createEngine(cfg, achievements) {
     g.rounds++; g.wagered += bet; g.won += payout;
     user.history.unshift({ t: Date.now(), game, bet, payout, details });
     if (user.history.length > 100) user.history.length = 100;
-    const unlocked = achievements.check(user, { game, bet, payout, mult, ...ev });
-    return { done: true, bet, payout, profit, mult: round2(mult), unlocked };
+    const event = { game, bet, payout, mult, profit, ...ev };
+    const extra = hooks.onFinish ? hooks.onFinish(user, event) || {} : {};
+    const unlocked = achievements.check(user, event);
+    return { done: true, bet, payout, profit, mult: round2(mult), unlocked, ...extra };
   }
 
   const H = {};
@@ -186,41 +263,147 @@ function createEngine(cfg, achievements) {
   // -------------------------------- Roulette ---------------------------------
   H.roulette = {
     spin(u, b) {
-      if (!Array.isArray(b.bets) || b.bets.length === 0 || b.bets.length > 60) throw new GameError('Place at least one bet.');
-      const bets = b.bets.map((x) => {
-        const type = String(x.type);
-        const amount = int(x.amount);
-        const value = x.value === undefined ? null : int(x.value);
-        if (!Number.isFinite(amount) || amount < 1) throw new GameError('Invalid chip amount.');
-        const ok =
-          (type === 'straight' && value >= 0 && value <= 36) ||
-          (['dozen', 'column'].includes(type) && value >= 1 && value <= 3) ||
-          ['red', 'black', 'odd', 'even', 'low', 'high'].includes(type);
-        if (!ok) throw new GameError('Invalid roulette bet.');
-        return { type, value, amount };
-      });
+      const bets = rouletteValidate(b.bets);
       const total = bets.reduce((a, x) => a + x.amount, 0);
       const bet = takeBet(u, total);
       const n = rInt(37);
       const color = rouletteColor(n);
-      let payout = 0, straightHit = false;
-      for (const x of bets) {
-        let m = 0;
-        switch (x.type) {
-          case 'straight': if (n === x.value) { m = 36; straightHit = true; } break;
-          case 'red': if (color === 'red') m = 2; break;
-          case 'black': if (color === 'black') m = 2; break;
-          case 'odd': if (n && n % 2 === 1) m = 2; break;
-          case 'even': if (n && n % 2 === 0) m = 2; break;
-          case 'low': if (n >= 1 && n <= 18) m = 2; break;
-          case 'high': if (n >= 19) m = 2; break;
-          case 'dozen': if (n && Math.ceil(n / 12) === x.value) m = 3; break;
-          case 'column': if (n && ((n - 1) % 3) + 1 === x.value) m = 3; break;
-        }
-        payout += x.amount * m;
-      }
+      const { payout, straightHit } = rouletteEval(bets, n);
       return { number: n, color, ...finish(u, 'roulette', bet, payout, `${n} ${color}`, { straightHit }) };
     },
+  };
+
+  // ---------------------------------- Keno -----------------------------------
+  H.keno = {
+    play(u, b) {
+      if (!Array.isArray(b.picks)) throw new GameError('Pick between 1 and 10 numbers.');
+      const picks = [...new Set(b.picks.map(int))];
+      if (picks.length < 1 || picks.length > 10 || picks.length !== b.picks.length || picks.some((n) => !(n >= 1 && n <= 40))) {
+        throw new GameError('Pick between 1 and 10 different numbers from 1 to 40.');
+      }
+      const bet = takeBet(u, b.bet);
+      const drawn = shuffle([...Array(40).keys()].map((i) => i + 1)).slice(0, 10);
+      const hits = picks.filter((n) => drawn.includes(n)).length;
+      const mult = KENO[picks.length][hits] || 0;
+      return { drawn, hits, multiplier: mult, ...finish(u, 'keno', bet, bet * mult, `${hits}/${picks.length} hits`) };
+    },
+  };
+
+  // ---------------------------------- Limbo ----------------------------------
+  H.limbo = {
+    play(u, b) {
+      const target = round2(Number(b.target));
+      if (!(target >= 1.01 && target <= 1000000)) throw new GameError('Target must be between 1.01x and 1,000,000x.');
+      const bet = takeBet(u, b.bet);
+      const result = crashPoint();
+      const win = result >= target;
+      return { result, win, ...finish(u, 'limbo', bet, win ? bet * target : 0, `target ${target}x → ${result}x`) };
+    },
+  };
+
+  // ---------------------------------- Wheel ----------------------------------
+  H.wheel = {
+    spin(u, b) {
+      const risk = WHEEL[b.risk] ? b.risk : 'medium';
+      const bet = takeBet(u, b.bet);
+      const segment = rInt(WHEEL[risk].length);
+      const mult = WHEEL[risk][segment];
+      return { segment, multiplier: mult, ...finish(u, 'wheel', bet, bet * mult, `${risk} → ${mult}x`) };
+    },
+  };
+
+  // ---------------------------------- Hi-Lo ----------------------------------
+  // Each guess is "higher or same" / "lower or same" on a fresh random card (infinite deck). Fair odds × 0.99.
+  const hiloP = (r, dir) => (dir === 'higher' ? (14 - r) / 13 : r / 13);
+  function hiloView(s) {
+    return {
+      state: 'playing', bet: s.bet, card: s.card, history: s.history, mult: round2(s.mult),
+      higher: round2(Math.min(s.mult * (0.99 / hiloP(s.card.r, 'higher')), 1e9)),
+      lower: round2(Math.min(s.mult * (0.99 / hiloP(s.card.r, 'lower')), 1e9)),
+    };
+  }
+  const drawCard = () => ({ r: rInt(13) + 1, s: rInt(4) });
+  H.hilo = {
+    start(u, b) {
+      if (u.active.hilo) throw new GameError('Finish your current round first.');
+      const bet = takeBet(u, b.bet);
+      u.active.hilo = { bet, card: drawCard(), history: [], mult: 1, guesses: 0 };
+      return hiloView(u.active.hilo);
+    },
+    guess(u, b) {
+      const s = u.active.hilo;
+      if (!s) throw new GameError('Start a round first.');
+      const dir = b.dir === 'lower' ? 'lower' : b.dir === 'skip' ? 'skip' : 'higher';
+      const prev = s.card;
+      const next = drawCard();
+      s.history.push({ card: prev, dir });
+      if (s.history.length > 30) s.history.shift();
+      s.card = next;
+      if (dir === 'skip') return hiloView(s);
+      const ok = dir === 'higher' ? next.r >= prev.r : next.r <= prev.r;
+      if (!ok) {
+        delete u.active.hilo;
+        return { state: 'bust', card: next, history: s.history, ...finish(u, 'hilo', s.bet, 0, `bust after ${s.guesses} guesses`) };
+      }
+      s.mult *= 0.99 / hiloP(prev.r, dir);
+      s.guesses++;
+      return hiloView(s);
+    },
+    cashout(u) {
+      const s = u.active.hilo;
+      if (!s) throw new GameError('No round running.');
+      if (!s.guesses) throw new GameError('Make at least one correct guess first.');
+      delete u.active.hilo;
+      return { state: 'cashed', card: s.card, history: s.history, ...finish(u, 'hilo', s.bet, s.bet * round2(s.mult), `${s.guesses} correct guesses`) };
+    },
+    state(u) { return u.active.hilo ? hiloView(u.active.hilo) : { state: 'idle' }; },
+  };
+
+  // ---------------------------------- Tower ----------------------------------
+  const towerMult = (level, mode) => {
+    if (!level) return 1;
+    const { tiles, bombs } = TOWER[mode];
+    return round2(0.99 * Math.pow(tiles / (tiles - bombs), level));
+  };
+  function towerView(s) {
+    return { state: 'playing', bet: s.bet, mode: s.mode, picks: s.picks, level: s.picks.length, mult: towerMult(s.picks.length, s.mode), next: towerMult(s.picks.length + 1, s.mode) };
+  }
+  function towerCashout(u, s) {
+    delete u.active.tower;
+    return { state: 'cashed', bombs: s.bombs, picks: s.picks, ...finish(u, 'tower', s.bet, s.bet * towerMult(s.picks.length, s.mode), `${s.mode}, level ${s.picks.length}`) };
+  }
+  H.tower = {
+    start(u, b) {
+      if (u.active.tower) throw new GameError('Finish your current climb first.');
+      const mode = TOWER[b.mode] ? b.mode : 'medium';
+      const bet = takeBet(u, b.bet);
+      const { tiles, bombs } = TOWER[mode];
+      // bombs[level] = list of bomb columns on that level
+      const layout = Array.from({ length: TOWER_LEVELS }, () => shuffle([...Array(tiles).keys()]).slice(0, bombs));
+      u.active.tower = { bet, mode, bombs: layout, picks: [] };
+      return towerView(u.active.tower);
+    },
+    pick(u, b) {
+      const s = u.active.tower;
+      if (!s) throw new GameError('Start a climb first.');
+      const col = int(b.col);
+      if (!(col >= 0 && col < TOWER[s.mode].tiles)) throw new GameError('Invalid tile.');
+      const level = s.picks.length;
+      s.picks.push(col);
+      if (s.bombs[level].includes(col)) {
+        delete u.active.tower;
+        return { state: 'bust', bombs: s.bombs, picks: s.picks, ...finish(u, 'tower', s.bet, 0, `${s.mode}, fell at level ${level + 1}`) };
+      }
+      if (s.picks.length === TOWER_LEVELS) return towerCashout(u, s);
+      return towerView(s);
+    },
+    cashout(u) {
+      const s = u.active.tower;
+      if (!s) throw new GameError('No climb running.');
+      if (!s.picks.length) throw new GameError('Climb at least one level first.');
+      return towerCashout(u, s);
+    },
+    state(u) { return u.active.tower ? towerView(u.active.tower) : { state: 'idle' }; },
   };
 
   // --------------------------------- Slots -----------------------------------
@@ -280,8 +463,7 @@ function createEngine(cfg, achievements) {
         if (!(auto >= 1.01 && auto <= 10000)) throw new GameError('Auto cash-out must be between 1.01x and 10000x.');
       }
       const bet = takeBet(u, b.bet);
-      // House edge ~1%: P(crash >= m) = 0.99 / m
-      const cp = Math.min(10000, Math.max(1, Math.floor(99 / (1 - rFloat())) / 100));
+      const cp = Math.min(10000, crashPoint());
       u.active.crash = { bet, cp, auto, start: Date.now() };
       return crashResolve(u, false);
     },
@@ -507,10 +689,18 @@ function createEngine(cfg, achievements) {
     plinkoRows: PLINKO_ROWS,
     crashK: CRASH_K,
     pokerPays: POKER_PAYS,
+    keno: KENO,
+    wheel: WHEEL,
+    tower: { levels: TOWER_LEVELS, modes: TOWER },
   };
 
-  return { handle, info, GameError };
+  return {
+    handle, info, GameError, takeBet, finish,
+    // shared helpers for live multiplayer games
+    rInt, crashPoint, crashMultAt, crashTimeFor, rouletteValidate, rouletteEval, rouletteColor,
+  };
 }
 
 module.exports = createEngine;
-module.exports._test = { pokerEval, bjTotal, minesMult, bacTotal };
+module.exports.GameError = GameError;
+module.exports._test = { pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL };

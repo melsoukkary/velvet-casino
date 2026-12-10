@@ -5,7 +5,7 @@ const DEFS = [
   { id: 'high_roller', icon: '💼', name: 'High Roller', desc: 'Place a single bet of 5,000 or more.', reward: 500 },
   { id: 'big_multi', icon: '🚀', name: 'Ten Bagger', desc: 'Win 10x or more on a single round.', reward: 1000 },
   { id: 'whale', icon: '🐋', name: 'Whale', desc: 'Reach a balance of 50,000.', reward: 2000 },
-  { id: 'explorer', icon: '🧭', name: 'Explorer', desc: 'Play all 10 games.', reward: 1500 },
+  { id: 'explorer', icon: '🧭', name: 'Explorer', desc: 'Play 10 different games.', reward: 1500 },
   { id: 'marathon', icon: '🏃', name: 'Marathon', desc: 'Play 100 rounds.', reward: 1000 },
   { id: 'streak7', icon: '📅', name: 'Regular', desc: 'Claim the daily reward 7 days in a row.', reward: 2000 },
   { id: 'natural', icon: '🂡', name: 'Natural', desc: 'Get a blackjack.', reward: 300 },
@@ -16,6 +16,10 @@ const DEFS = [
   { id: 'jackpot', icon: '7️⃣', name: 'Jackpot', desc: 'Line up three 7s in Slots.', reward: 2500 },
   { id: 'plinko_edge', icon: '🔻', name: 'Edge Lord', desc: 'Land a Plinko ball in an edge slot.', reward: 1000 },
   { id: 'coin_streak', icon: '🪙', name: 'Hot Hand', desc: 'Win 5 coin flips in a row.', reward: 750 },
+  { id: 'live_player', icon: '📡', name: 'Going Live', desc: 'Play a round of a live multiplayer game.', reward: 300 },
+  { id: 'duelist', icon: '⚔️', name: 'Duelist', desc: 'Win 5 Coin Flip Duels.', reward: 1000 },
+  { id: 'level_10', icon: '⭐', name: 'Rising Star', desc: 'Reach level 10.', reward: 2000 },
+  { id: 'tasker', icon: '✅', name: 'Taskmaster', desc: 'Claim 10 daily or weekly tasks.', reward: 1000 },
 ];
 const BY_ID = Object.fromEntries(DEFS.map((d) => [d.id, d]));
 
@@ -44,6 +48,10 @@ function check(user, ev = {}) {
   if (ev.jackpot) grant('jackpot');
   if (ev.plinkoEdge) grant('plinko_edge');
   if (ev.coinStreak >= 5) grant('coin_streak');
+  if ((user.stats.liveRounds || 0) >= 1) grant('live_player');
+  if ((user.stats.duelWins || 0) >= 5) grant('duelist');
+  if ((user.level || 1) >= 10) grant('level_10');
+  if ((user.stats.tasksDone || 0) >= 10) grant('tasker');
   // Checked last so achievement rewards count toward it.
   if (user.balance >= 50000) grant('whale');
 

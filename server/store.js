@@ -16,7 +16,8 @@ class Store {
     const url = process.env.UPSTASH_REDIS_REST_URL;
     const token = process.env.UPSTASH_REDIS_REST_TOKEN;
     this.remote = url && token ? { url: url.replace(/\/+$/, ''), token, key: process.env.UPSTASH_KEY || 'velvet-casino-db' } : null;
-    this.delay = this.remote ? 1500 : 400;
+    // Remote saves are batched every few seconds to stay well inside Upstash's free monthly command limit.
+    this.delay = this.remote ? 4000 : 400;
   }
 
   get mode() { return this.remote ? 'Upstash Redis' : this.file; }
