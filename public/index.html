@@ -22,16 +22,20 @@
     </a>
     <nav class="nav-links">
       <a href="#/" data-nav="lobby"><span class="ico">🎰</span><span class="lbl">Lobby</span></a>
+      <a href="#/rewards" data-nav="rewards" class="rewards-link"><span class="ico">🎯</span><span class="lbl">Rewards</span><span class="nav-dot" id="rewards-dot" hidden></span></a>
+      <a href="#/friends" data-nav="friends"><span class="ico">👥</span><span class="lbl">Friends</span><span class="nav-badge" id="friends-badge" hidden>0</span></a>
       <a href="#/leaderboard" data-nav="leaderboard"><span class="ico">🏆</span><span class="lbl">Leaders</span></a>
       <a href="#/profile" data-nav="profile"><span class="ico">👤</span><span class="lbl">Profile</span></a>
     </nav>
     <div class="nav-right">
+      <span class="online" id="online" title="Players online"><i></i><b>0</b><span class="lbl"> online</span></span>
       <button class="icon-btn gift" id="daily-btn" title="Daily reward" aria-label="Daily reward">🎁<span class="dot" hidden></span></button>
       <button class="icon-btn" id="sound-btn" title="Toggle sound" aria-label="Toggle sound">🔊</button>
       <div class="balance" id="balance" title="Your balance (fictional currency)">
         <span class="coin">VB</span>
         <span class="amount" id="balance-amount">0</span>
       </div>
+      <a class="level-chip" href="#/rewards" id="level-chip" title="Your level">Lv 1</a>
       <a class="avatar-btn" href="#/profile" id="nav-avatar" aria-label="Profile">🦊</a>
     </div>
   </header>
