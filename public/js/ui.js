@@ -7,6 +7,19 @@ export const fmt = (n) => Math.floor((Number(n) || 0) + 1e-7).toLocaleString('en
 export const fmtSigned = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A player's avatar (with shop frame) and name (with shop color), linking to their profile.
+const cls = (prefix, id) => (id ? `${prefix} ${prefix}-${String(id).replace(/^[a-z]+_/, '').replace(/[^a-z0-9-]/g, '')}` : '');
+export const frameClass = (frame) => cls('fr', frame);
+export const colorClass = (color) => cls('nc', color);
+export function who(p, { link = true, avatar = true, level = false } = {}) {
+  if (!p) return '';
+  const av = avatar ? `<span class="wav ${frameClass(p.frame)}">${esc(p.avatar)}</span>` : '';
+  const nm = `<b class="${colorClass(p.color)}">${esc(p.username)}</b>`;
+  const lv = level && p.level ? ` <em class="lvl">Lv ${p.level}</em>` : '';
+  const inner = `${av}${nm}`;
+  return (link && p.level !== 0 ? `<a class="who" href="#/u/${encodeURIComponent(p.username)}">${inner}</a>` : `<span class="who">${inner}</span>`) + lv;
+}
+
 export function html(str) {
   const t = document.createElement('template');
   t.innerHTML = str.trim();
@@ -106,8 +119,50 @@ export function showBanner(banner, res, cur, extra = '') {
 export function celebrate(res) {
   if (!res || !res.done) return;
   if (res.payout > res.bet) {
-    if (res.mult >= 10) { sound.bigWin(); confetti(180); } else { sound.win(); if (res.mult >= 3) confetti(70); }
+    if (res.mult >= 10) { sound.bigWin(); confetti(180); bigWin(res); } else { sound.win(); if (res.mult >= 3) confetti(70); }
   } else if (res.payout < res.bet) sound.lose();
+}
+
+// Full-screen "BIG WIN" moment with a coin shower and a counting-up amount.
+let bigWinEl = null;
+export function bigWin(res) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (bigWinEl) bigWinEl.remove();
+  const profit = Math.max(0, res.payout - res.bet);
+  const title = res.mult >= 100 ? 'LEGENDARY WIN' : res.mult >= 50 ? 'MEGA WIN' : 'BIG WIN';
+  const el = html(`<div class="bigwin" role="status"><div class="bw-rays"></div>
+    <div class="bw-box"><div class="bw-title">${title}</div><div class="bw-amt">+<span>0</span></div><div class="bw-mult">${Math.floor(res.mult * 100) / 100}x</div></div></div>`);
+  if (!reduced) {
+    for (let i = 0; i < 28; i++) {
+      const c = document.createElement('i');
+      c.className = 'bw-coin';
+      c.textContent = i % 5 ? '🪙' : '💎';
+      c.style.left = Math.random() * 100 + '%';
+      c.style.animationDelay = Math.random() * 1.2 + 's';
+      c.style.animationDuration = 1.4 + Math.random() * 1.2 + 's';
+      c.style.fontSize = 18 + Math.random() * 22 + 'px';
+      el.append(c);
+    }
+  }
+  document.body.append(el);
+  bigWinEl = el;
+  const span = $('.bw-amt span', el);
+  const t0 = performance.now();
+  const dur = reduced ? 0 : 1400;
+  const step = (t) => {
+    const k = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1;
+    span.textContent = fmt(Math.round(profit * (1 - Math.pow(1 - k, 3))));
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  const close = () => {
+    if (!el.isConnected) return;
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 350);
+    if (bigWinEl === el) bigWinEl = null;
+  };
+  el.addEventListener('click', close);
+  setTimeout(close, 3200);
 }
 
 // ------------------------------- Bet control ---------------------------------

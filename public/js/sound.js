@@ -68,5 +68,12 @@ export const sound = {
   bigWin: () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.2, { type: 'triangle', vol: 0.14, delay: i * 0.09 })),
   cashout: () => { tone(880, 0.1, { type: 'triangle' }); tone(1320, 0.18, { type: 'triangle', delay: 0.08 }); },
   coin: () => [1, 2, 3, 4, 5, 6].forEach((_, i) => tone(1600 - i * 80, 0.04, { type: 'square', vol: 0.03, delay: i * 0.05 })),
+  hop: () => tone(520, 0.09, { type: 'triangle', vol: 0.09, slide: 380 }),
+  honk: () => { tone(392, 0.18, { type: 'square', vol: 0.06 }); tone(330, 0.22, { type: 'square', vol: 0.06, delay: 0.16 }); },
+  whoosh: () => noise(0.35, 0.18),
+  pump: () => { noise(0.12, 0.08); tone(160, 0.14, { type: 'sine', vol: 0.06, slide: 120 }); },
+  pop: () => { noise(0.25, 0.4); tone(90, 0.2, { type: 'square', vol: 0.12, slide: -40 }); },
+  scratch: () => noise(0.05, 0.05),
+  flip: () => { noise(0.05, 0.1); tone(700, 0.05, { type: 'triangle', vol: 0.05, delay: 0.03 }); },
   achievement: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.22, { type: 'sine', vol: 0.12, delay: i * 0.1 })),
 };

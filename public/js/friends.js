@@ -65,8 +65,8 @@ export async function renderFriends(root, { state, ctx, onChange }) {
   root.append(el);
 
   const person = (f, right) => `<div class="friend-row" data-u="${esc(f.username)}">
-      <span class="f-av">${esc(f.avatar)}${f.online !== undefined ? `<i class="${f.online ? 'on' : ''}"></i>` : ''}</span>
-      <div class="grow"><b>${esc(f.username)}</b> <em class="lvl">Lv ${f.level}</em>
+      <a class="f-av ${ui.frameClass(f.frame)}" href="#/u/${encodeURIComponent(f.username)}">${esc(f.avatar)}${f.online !== undefined ? `<i class="${f.online ? 'on' : ''}"></i>` : ''}</a>
+      <div class="grow">${ui.who(f, { avatar: false, level: true })}
         ${f.online !== undefined ? `<br><small class="${f.online ? 'win' : 'muted'}">${f.online ? '● Online' : 'Offline'}</small>` : ''}</div>
       <div class="f-actions">${right}</div></div>`;
 
@@ -77,6 +77,8 @@ export async function renderFriends(root, { state, ctx, onChange }) {
     $('#list', el).innerHTML = data.friends.length ? data.friends.map((f) => person(f, `
         <button class="btn btn-sm btn-primary" data-act="duel" title="Challenge to a private duel">⚔️ Duel</button>
         <button class="btn btn-sm" data-act="inv-livecrash" title="Invite to Live Crash" ${f.online ? '' : 'disabled'}>🚀</button>
+        <button class="btn btn-sm" data-act="inv-liveblackjack" title="Invite to Live Blackjack" ${f.online ? '' : 'disabled'}>♣️</button>
+        <button class="btn btn-sm" data-act="inv-liveholdem" title="Invite to Live Hold'em" ${f.online ? '' : 'disabled'}>♠️</button>
         <button class="btn btn-sm" data-act="inv-liveroulette" title="Invite to Live Roulette" ${f.online ? '' : 'disabled'}>🌐</button>
         <button class="btn btn-sm btn-ghost" data-act="remove" title="Remove friend">✕</button>`)).join('')
       : '<p class="muted">No friends yet. Add someone by their username above!</p>';
@@ -90,6 +92,7 @@ export async function renderFriends(root, { state, ctx, onChange }) {
   async function post(action, body) {
     const res = await api.post('/api/friends/' + action, body);
     data = { friends: res.friends, incoming: res.incoming, outgoing: res.outgoing };
+    if (res.unlocked && res.unlocked.length) { ctx.setBalance(res.balance); ctx.showUnlocked(res.unlocked); }
     draw();
     return res;
   }

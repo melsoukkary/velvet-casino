@@ -18,15 +18,23 @@ import limbo from './games/limbo.js';
 import wheel from './games/wheel.js';
 import hilo from './games/hilo.js';
 import tower from './games/tower.js';
+import chicken from './games/chicken.js';
+import pump from './games/pump.js';
+import scratch from './games/scratch.js';
+import dragontiger from './games/dragontiger.js';
 import liveCrash from './games/live-crash.js';
 import liveRoulette from './games/live-roulette.js';
 import duels from './games/duels.js';
+import liveBlackjack from './games/live-blackjack.js';
+import liveHoldem from './games/live-holdem.js';
 import { live, liveState } from './live.js';
 import { renderRewards } from './rewards.js';
 import { renderFriends } from './friends.js';
+import { renderShop } from './shop.js';
+import { renderPlayer } from './player.js';
 
-const GAMES = [slots, blackjack, roulette, crash, mines, plinko, poker, baccarat, keno, hilo, tower, limbo, wheel, dice, coinflip];
-const LIVE_GAMES = [liveCrash, liveRoulette, duels];
+const GAMES = [chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
+const LIVE_GAMES = [liveCrash, liveBlackjack, liveHoldem, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
@@ -93,6 +101,12 @@ function updateLevelChip() {
 function updateRewardsDot() {
   const dot = $('#rewards-dot');
   if (dot) dot.hidden = !state.user?.tasksClaimable;
+}
+function updateNavAvatar() {
+  const a = $('#nav-avatar');
+  if (!a || !state.user) return;
+  a.textContent = state.user.avatar;
+  a.className = 'avatar-btn ' + ui.frameClass(state.user.cosmetics?.frame);
 }
 function updateFriendsBadge() {
   const b = $('#friends-badge');
@@ -219,7 +233,7 @@ live.on('duels', (msg) => {
 });
 
 // Game invites from friends.
-const INVITE_NAMES = { livecrash: '🚀 Live Crash', liveroulette: '🌐 Live Roulette' };
+const INVITE_NAMES = { livecrash: '🚀 Live Crash', liveroulette: '🌐 Live Roulette', liveblackjack: '♣️ Live Blackjack', liveholdem: "♠️ Live Hold'em" };
 live.on('invite', async (msg) => {
   if (!state.user || $('.modal-backdrop')) {
     // Don't stack pop-ups; a toast is enough.
@@ -355,17 +369,25 @@ const GRADS = {
   poker: 'linear-gradient(135deg,#1d4ed8,#0b1a45)', baccarat: 'linear-gradient(135deg,#a16207,#2b1a03)', dice: 'linear-gradient(135deg,#4338ca,#140f3d)',
   coinflip: 'linear-gradient(135deg,#ca8a04,#3a2702)', keno: 'linear-gradient(135deg,#0891b2,#082f3a)', hilo: 'linear-gradient(135deg,#be123c,#3b0714)',
   tower: 'linear-gradient(135deg,#65a30d,#1a2e05)', limbo: 'linear-gradient(135deg,#9333ea,#2a0b45)', wheel: 'linear-gradient(135deg,#0d9488,#05302c)',
+  chicken: 'linear-gradient(135deg,#facc15,#b45309 55%,#3f1d02)', pump: 'linear-gradient(135deg,#ec4899,#6d28d9 60%,#1e0b3d)',
+  scratch: 'linear-gradient(135deg,#94a3b8,#475569 50%,#1e1b4b)', dragontiger: 'linear-gradient(135deg,#dc2626,#7c2d12 50%,#a16207)',
   livecrash: 'linear-gradient(135deg,#f97316,#7c2d12 60%,#3b0a6b)', liveroulette: 'linear-gradient(135deg,#dc2626,#450a0a 60%,#3b0a6b)', duel: 'linear-gradient(135deg,#eab308,#422006 60%,#3b0a6b)',
+  liveblackjack: 'linear-gradient(135deg,#16a34a,#052e16 60%,#3b0a6b)', liveholdem: 'linear-gradient(135deg,#2563eb,#0b1a45 60%,#3b0a6b)',
 };
 
 const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : id);
 function feedRow(f) {
-  return `<div class="feed-row"><span>${esc(f.avatar)} <b>${esc(f.username)}</b></span><span class="muted">${esc(gameName(f.game))}</span>
+  return `<div class="feed-row"><span>${ui.who(f)}</span><span class="muted">${esc(gameName(f.game))}</span>
     <span class="gold">${f.mult}x</span><span class="win">+${fmt(f.profit)}</span></div>`;
 }
 function liveCount(id) {
   if (id === 'livecrash') { const n = liveState.crash?.bets?.length || 0; return n ? `${n} in this round` : 'Join the next round'; }
   if (id === 'liveroulette') { const n = liveState.roulette?.bets?.length || 0; return n ? `${n} at the table` : 'Table is open'; }
+  if (id === 'liveblackjack' || id === 'liveholdem') {
+    const t = liveState[id === 'liveblackjack' ? 'blackjack' : 'holdem'];
+    const n = t?.seats?.length || 0;
+    return n ? `${n}/${t.seatsMax} seats taken` : 'Seats open';
+  }
   const n = liveState.duels?.open?.length || 0;
   return n ? `${n} open duel${n === 1 ? '' : 's'}` : 'Start a duel';
 }
@@ -415,7 +437,7 @@ async function renderLobby(root) {
     $('#lobby-online b', el).textContent = liveState.online || 1;
     $('#feed', el).innerHTML = liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>';
   };
-  const offs = ['crash', 'roulette', 'duels', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
+  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'holdem', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => offs.forEach((f) => f());
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
@@ -454,7 +476,7 @@ async function renderLeaderboard(root, type = 'balance') {
     $('.lb-rank', el).textContent = `Your rank: #${data.myRank} of ${data.players}`;
     $('.table-wrap', el).innerHTML = `<table class="table"><thead><tr><th>#</th><th>Player</th><th style="text-align:right">${types[type]}</th></tr></thead><tbody>
       ${data.rows.map((r, i) => `<tr class="${r.username === data.me ? 'me' : ''}"><td><span class="rank r${i + 1}">${i + 1}</span></td>
-        <td>${esc(r.avatar)} <b>${esc(r.username)}</b>${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
+        <td>${ui.who(r)}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
         <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? '⭐ ' : ''}${fmt(r.value)}</td></tr>`).join('')}
       </tbody></table>`;
   } catch (e) { $('.table-wrap', el).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
@@ -468,8 +490,8 @@ async function renderProfile(root, tab = 'stats') {
   const s = u.stats;
   const el = html(`<div>
     <div class="panel profile-head">
-      <div class="big-avatar">${esc(u.avatar)}</div>
-      <div class="grow"><h1 style="margin:0">${esc(u.username)}</h1>
+      <div class="big-avatar ${ui.frameClass(u.cosmetics?.frame)}">${esc(u.avatar)}</div>
+      <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
         <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · 🔥 ${u.daily.streak}-day streak</div></div>
       <div class="balance" style="min-width:auto"><span class="coin">${esc(cfg.currencyShort)}</span><span class="amount">${fmt(u.balance)}</span></div>
     </div>
@@ -525,7 +547,9 @@ async function renderProfile(root, tab = 'stats') {
   if (tab === 'settings') {
     const rem = reminderMinutes();
     const sEl = html(`<div class="two-col">
-      <div class="panel"><h3>Avatar</h3><div class="avatar-pick">${cfg.avatars.map((a) => `<button class="${a === u.avatar ? 'on' : ''}" data-a="${a}">${a}</button>`).join('')}</div>
+      <div class="panel"><h3>Avatar</h3><div class="avatar-pick">${[...cfg.avatars, ...(cfg.shop || []).filter((i) => i.slot === 'avatar' && (u.cosmetics?.owned || []).includes(i.id)).map((i) => i.value)]
+        .map((a) => `<button class="${a === u.avatar ? 'on' : ''}" data-a="${a}">${a}</button>`).join('')}</div>
+        <p class="muted" style="font-size:.85rem">Want rarer avatars, frames or a colored name? <a href="#/shop">Visit the shop</a>.</p>
         <h3 style="margin-top:22px">Sound</h3><div class="seg" id="snd"><button data-v="on" class="${sound.enabled ? 'on' : ''}">🔊 On</button><button data-v="off" class="${sound.enabled ? '' : 'on'}">🔇 Off</button></div>
         <h3 style="margin-top:22px">Break reminders</h3><p class="muted" style="margin-top:0">Get a reminder showing your play time and session result.</p>
         <div class="seg" id="rem">${[[0, 'Off'], [15, '15 min'], [30, '30 min'], [60, '60 min']].map(([v, l]) => `<button data-v="${v}" class="${rem === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -542,7 +566,7 @@ async function renderProfile(root, tab = 'stats') {
     $$('.avatar-pick button', sEl).forEach((b) => b.addEventListener('click', async () => {
       try {
         const r = await api.post('/api/profile', { avatar: b.dataset.a });
-        state.user = r.user; sound.click(); $('#nav-avatar').textContent = r.user.avatar;
+        state.user = r.user; sound.click(); updateNavAvatar();
         $$('.avatar-pick button', sEl).forEach((x) => x.classList.toggle('on', x === b));
         $('.big-avatar', el).textContent = r.user.avatar;
       } catch (e) { ui.toastError(e); }
@@ -583,7 +607,7 @@ async function render() {
 
   live.connect();
   $('#nav').hidden = false;
-  $('#nav-avatar').textContent = state.user.avatar;
+  updateNavAvatar();
   updateDailyIndicator();
   updateLevelChip();
   updateRewardsDot();
@@ -605,8 +629,18 @@ async function render() {
   view.append(root);
   if (page === 'leaderboard') return renderLeaderboard(root);
   if (page === 'profile') return renderProfile(root, parts[1] || 'stats');
+  const pageCtx = () => ({ ...makeCtx(), setBalance, showUnlocked });
+  if (page === 'shop') return renderShop(root, { state, setBalance, showUnlocked, onChange: updateNavAvatar });
+  if (page === 'u' && parts[1]) {
+    let name = parts[1];
+    try { name = decodeURIComponent(name); } catch { /* keep raw */ }
+    return renderPlayer(root, name, {
+      state, ctx: pageCtx(), onChange: updateFriendsBadge,
+      gameName, gameIcon: (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].icon : '🎲'),
+    });
+  }
   if (page === 'friends') {
-    const cleanup = await renderFriends(root, { state, ctx: makeCtx(), onChange: updateFriendsBadge });
+    const cleanup = await renderFriends(root, { state, ctx: pageCtx(), onChange: updateFriendsBadge });
     if (root.isConnected) state.cleanup = cleanup; else cleanup();
     return;
   }
