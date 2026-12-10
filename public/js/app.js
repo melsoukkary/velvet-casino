@@ -13,9 +13,21 @@ import dice from './games/dice.js';
 import coinflip from './games/coinflip.js';
 import baccarat from './games/baccarat.js';
 import poker from './games/poker.js';
+import keno from './games/keno.js';
+import limbo from './games/limbo.js';
+import wheel from './games/wheel.js';
+import hilo from './games/hilo.js';
+import tower from './games/tower.js';
+import liveCrash from './games/live-crash.js';
+import liveRoulette from './games/live-roulette.js';
+import duels from './games/duels.js';
+import { live, liveState } from './live.js';
+import { renderRewards } from './rewards.js';
+import { renderFriends } from './friends.js';
 
-const GAMES = [slots, blackjack, roulette, crash, mines, plinko, poker, baccarat, dice, coinflip];
-const GAME_BY_ID = Object.fromEntries(GAMES.map((g) => [g.id, g]));
+const GAMES = [slots, blackjack, roulette, crash, mines, plinko, poker, baccarat, keno, hilo, tower, limbo, wheel, dice, coinflip];
+const LIVE_GAMES = [liveCrash, liveRoulette, duels];
+const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -56,6 +68,38 @@ function showUnlocked(list) {
   }
 }
 
+// Level-ups and finished tasks that come back with any round result.
+function showProgress(res) {
+  if (!res) return;
+  if (res.levelUp) {
+    state.user.level = res.levelUp.level;
+    sound.bigWin();
+    ui.confetti(120);
+    ui.toast(`<b>Level up! You're now level ${res.levelUp.level}</b><br><span class="muted">+${fmt(res.levelUp.reward)} ${state.config.currencyShort} reward</span>`, { icon: '⭐', type: 'gold', ms: 6000 });
+    updateLevelChip();
+  }
+  for (const t of res.tasksCompleted || []) {
+    ui.toast(`<b>Task complete!</b><br><span class="muted">${esc(t.text)} · claim +${fmt(t.reward)} on the <a href="#/rewards">Rewards</a> page</span>`, { icon: '✅', type: 'success', ms: 6000 });
+    state.user.tasksClaimable = true;
+  }
+  if (res.tasksCompleted && res.tasksCompleted.length) updateRewardsDot();
+}
+const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0);
+
+function updateLevelChip() {
+  const el = $('#level-chip');
+  if (el && state.user) el.textContent = 'Lv ' + (state.user.level || 1);
+}
+function updateRewardsDot() {
+  const dot = $('#rewards-dot');
+  if (dot) dot.hidden = !state.user?.tasksClaimable;
+}
+function updateFriendsBadge() {
+  const b = $('#friends-badge');
+  const n = state.user?.friendRequests || 0;
+  if (b) { b.hidden = !n; b.textContent = n > 9 ? '9+' : n; }
+}
+
 // --------------------------- Session safeguards ------------------------------
 // "Reality check": periodically reminds the player how long they've played and their session result.
 const session = {
@@ -91,12 +135,25 @@ function makeCtx() {
     config: state.config,
     cur: state.config.currencyShort,
     balance: () => state.user.balance,
+    me: () => state.user,
+    // Live multiplayer action (results arrive later over the live stream).
+    async live(area, action, body = {}) {
+      try {
+        const res = await api.post(`/api/live/${area}/${action}`, body);
+        if (res.balance !== undefined) setBalance(res.balance);
+        return res;
+      } catch (e) {
+        if (e.status === 401) { state.user = null; render(); }
+        ui.toastError(e);
+        if (/Not enough/.test(e.message)) maybeOfferRefill();
+        throw e;
+      }
+    },
     async play(game, action, body = {}) {
       try {
         const res = await api.post(`/api/game/${game}/${action}`, body);
-        const rewards = (res.unlocked || []).reduce((a, d) => a + d.reward, 0);
         // Show the bet leaving the balance now; the win is added in settle() after the animation.
-        if (res.done) setBalance(res.balance - res.payout - rewards);
+        if (res.done) setBalance(res.balance - res.payout - bonusTotal(res));
         else setBalance(res.balance);
         return res;
       } catch (e) {
@@ -115,10 +172,86 @@ function makeCtx() {
         if (effects) ui.celebrate(res);
       }
       showUnlocked(res.unlocked);
+      showProgress(res);
       if (res.done && state.user.balance < 100) setTimeout(maybeOfferRefill, 1500);
     },
   };
 }
+
+// Live stream events that matter app-wide (balance, rewards, online count).
+live.on('settle', (msg) => {
+  if (!state.user) return;
+  const r = msg.result;
+  setBalance(r.balance);
+  trackRound(r);
+  state.user.stats.rounds++;
+  showUnlocked(r.unlocked);
+  showProgress(r);
+});
+live.on('refund', (msg) => { setBalance(msg.balance); ui.toast(esc(msg.reason), { icon: '↩️' }); });
+const updateOnline = () => { const el = $('#online'); if (el) el.querySelector('b').textContent = liveState.online; };
+live.on('presence', updateOnline);
+live.on('hello', updateOnline);
+
+// Friends: requests and acceptances.
+live.on('friends', (msg) => {
+  if (!state.user) return;
+  state.user.friendRequests = msg.requests;
+  updateFriendsBadge();
+  const onFriends = location.hash.startsWith('#/friends');
+  if (msg.ev === 'request' && !onFriends) {
+    sound.click();
+    ui.toast(`<b>${esc(msg.from.username)}</b> sent you a friend request. <a href="#/friends">View</a>`, { icon: '👥', type: 'gold', ms: 7000 });
+  }
+  if (msg.ev === 'accepted') ui.toast(`<b>${esc(msg.from.username)}</b> accepted your friend request!`, { icon: '🎉', type: 'success', ms: 6000 });
+});
+
+// Duel results while you're somewhere else (e.g. a friend accepted your challenge).
+live.on('duels', (msg) => {
+  if (msg.ev !== 'result' || !state.user || location.hash.startsWith('#/play/duel')) return;
+  const d = msg.duel;
+  const me = state.user.username;
+  if (d.creator.username !== me && d.joiner.username !== me) return;
+  const other = d.creator.username === me ? d.joiner.username : d.creator.username;
+  const won = d.winner === me;
+  ui.toast(`<b>Duel vs ${esc(other)}: you ${won ? 'won' : 'lost'}!</b><br><span class="muted">${d.result === 'heads' ? '👑 Heads' : '⭐ Tails'} · ${won ? '+' + fmt(d.bet * 1.96 - d.bet) : '−' + fmt(d.bet)} ${state.config.currencyShort}</span>`,
+    { icon: won ? '🏆' : '⚔️', type: won ? 'gold' : '', ms: 6000 });
+});
+
+// Game invites from friends.
+const INVITE_NAMES = { livecrash: '🚀 Live Crash', liveroulette: '🌐 Live Roulette' };
+live.on('invite', async (msg) => {
+  if (!state.user || $('.modal-backdrop')) {
+    // Don't stack pop-ups; a toast is enough.
+    if (state.user) ui.toast(`<b>${esc(msg.from.username)}</b> ${msg.game === 'duel' ? 'challenged you to a duel' : `invited you to ${INVITE_NAMES[msg.game]}`}. <a href="#/play/${msg.game}">Go</a>`, { icon: '📨', type: 'gold', ms: 8000 });
+    return;
+  }
+  sound.achievement();
+  const cur = state.config.currencyShort;
+  if (msg.game === 'duel') {
+    const d = msg.duel;
+    const v = await ui.modal({
+      icon: '⚔️', title: `${esc(msg.from.avatar)} ${esc(msg.from.username)} challenged you!`,
+      body: `<p>Coin flip duel for <b class="gold">${fmt(d.bet)} ${esc(cur)}</b>. They picked ${d.side === 'heads' ? '👑 Heads' : '⭐ Tails'}, so you'd get ${d.side === 'heads' ? '⭐ Tails' : '👑 Heads'}.</p>
+        <p class="muted">Winner gets 1.96× the bet. Accepting places your ${fmt(d.bet)} ${esc(cur)} bet and flips right away.</p>`,
+      buttons: [{ label: 'Decline', value: 'no' }, { label: 'Later', value: null }, { label: `Accept · ${fmt(d.bet)} ${esc(cur)}`, cls: 'btn-primary', value: 'yes' }],
+    });
+    const ctx = makeCtx();
+    if (v === 'yes') {
+      if (!location.hash.startsWith('#/play/duel')) { location.hash = '#/play/duel'; await ui.sleep(300); }
+      try { await ctx.live('duel', 'join', { id: d.id }); } catch { /* toast shown */ }
+    } else if (v === 'no') {
+      try { await ctx.live('duel', 'decline', { id: d.id }); ui.toast('Challenge declined.', { icon: '↩️' }); } catch { /* toast shown */ }
+    }
+    return;
+  }
+  const v = await ui.modal({
+    icon: '📨', title: `${esc(msg.from.avatar)} ${esc(msg.from.username)} invited you`,
+    body: `<p>Join them at <b>${INVITE_NAMES[msg.game]}</b>?</p>`,
+    buttons: [{ label: 'Not now', value: null }, { label: 'Join', cls: 'btn-primary', value: 'yes' }],
+  });
+  if (v === 'yes') location.hash = '#/play/' + msg.game;
+});
 
 function maybeOfferRefill() {
   if (!state.user || state.user.balance >= 100) return;
@@ -161,7 +294,7 @@ function renderAuth() {
   const el = html(`<div class="auth-wrap">
     <div class="auth-hero">
       <h1>Velvet Casino Arcade</h1>
-      <p>Ten casino-style games, daily rewards, achievements and leaderboards, all played with <b class="gold">${esc(cfg.currencyName)}</b>,
+      <p>${GAMES.length + LIVE_GAMES.length} casino-style games (including live multiplayer with friends), daily tasks, achievements and leaderboards, all played with <b class="gold">${esc(cfg.currencyName)}</b>,
         a <b>100% fictional</b> currency. No real money, no purchases, no prizes. Just for fun.</p>
       <div class="chips">${GAMES.map((g) => `<span>${g.icon} ${g.name}</span>`).join('')}</div>
       <p class="muted" style="font-size:.9rem;margin-top:18px">Every new player starts with ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)}. Ages ${cfg.minAge}+.</p>
@@ -220,8 +353,22 @@ const GRADS = {
   slots: 'linear-gradient(135deg,#7c3aed,#3b0764)', blackjack: 'linear-gradient(135deg,#166534,#052e16)', roulette: 'linear-gradient(135deg,#b91c1c,#3f0d0d)',
   crash: 'linear-gradient(135deg,#ea580c,#431407)', mines: 'linear-gradient(135deg,#0f766e,#042f2e)', plinko: 'linear-gradient(135deg,#db2777,#3b0820)',
   poker: 'linear-gradient(135deg,#1d4ed8,#0b1a45)', baccarat: 'linear-gradient(135deg,#a16207,#2b1a03)', dice: 'linear-gradient(135deg,#4338ca,#140f3d)',
-  coinflip: 'linear-gradient(135deg,#ca8a04,#3a2702)',
+  coinflip: 'linear-gradient(135deg,#ca8a04,#3a2702)', keno: 'linear-gradient(135deg,#0891b2,#082f3a)', hilo: 'linear-gradient(135deg,#be123c,#3b0714)',
+  tower: 'linear-gradient(135deg,#65a30d,#1a2e05)', limbo: 'linear-gradient(135deg,#9333ea,#2a0b45)', wheel: 'linear-gradient(135deg,#0d9488,#05302c)',
+  livecrash: 'linear-gradient(135deg,#f97316,#7c2d12 60%,#3b0a6b)', liveroulette: 'linear-gradient(135deg,#dc2626,#450a0a 60%,#3b0a6b)', duel: 'linear-gradient(135deg,#eab308,#422006 60%,#3b0a6b)',
 };
+
+const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : id);
+function feedRow(f) {
+  return `<div class="feed-row"><span>${esc(f.avatar)} <b>${esc(f.username)}</b></span><span class="muted">${esc(gameName(f.game))}</span>
+    <span class="gold">${f.mult}x</span><span class="win">+${fmt(f.profit)}</span></div>`;
+}
+function liveCount(id) {
+  if (id === 'livecrash') { const n = liveState.crash?.bets?.length || 0; return n ? `${n} in this round` : 'Join the next round'; }
+  if (id === 'liveroulette') { const n = liveState.roulette?.bets?.length || 0; return n ? `${n} at the table` : 'Table is open'; }
+  const n = liveState.duels?.open?.length || 0;
+  return n ? `${n} open duel${n === 1 ? '' : 's'}` : 'Start a duel';
+}
 
 async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
@@ -241,15 +388,35 @@ async function renderLobby(root) {
       <div class="stat"><div class="k">Rounds played</div><div class="v">${fmt(u.stats.rounds)}</div></div>
       <div class="stat"><div class="k">Net result</div><div class="v ${net >= 0 ? 'win' : 'loss'}">${fmtSigned(net)}</div></div>
       <div class="stat"><div class="k">Biggest win</div><div class="v">${fmt(u.stats.biggestWin)}</div></div>
-      <div class="stat"><div class="k">Achievements</div><div class="v">${Object.keys(u.achievements).length}/${state.config.achievements.length}</div></div>
+      <div class="stat"><div class="k">Level</div><div class="v">⭐ ${u.level}</div>
+        <div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></div>
+      <a class="stat stat-link" href="#/rewards"><div class="k">Tasks</div><div class="v">${u.tasksClaimable ? '🎁 Claim now' : '📋 View'}</div></a>
     </div>
-    <div class="section-title"><h2>Games</h2><span class="muted">${GAMES.length} games</span></div>
+    <div class="section-title"><h2><span class="live-dot"></span> Live Multiplayer</h2><span class="muted" id="lobby-online"><b>${liveState.online || 1}</b> online</span></div>
+    <div class="live-layout">
+      <div class="games-grid live-grid">
+        ${LIVE_GAMES.map((g) => `<a class="game-card live-card" href="#/play/${g.id}" style="--g:${GRADS[g.id]}">
+            <span class="tag">● ${g.tag}</span><span class="gi">${g.icon}</span><h3>${g.name}</h3><p>${g.desc}</p>
+            <div class="live-sub" data-live="${g.id}">${liveCount(g.id)}</div></a>`).join('')}
+      </div>
+      <div class="panel feed"><h3>🏆 Live big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
+    </div>
+    <div class="section-title"><h2>Solo Games</h2><span class="muted">${GAMES.length} games</span></div>
     <div class="games-grid">
       ${GAMES.map((g) => `<a class="game-card" href="#/play/${g.id}" style="--g:${GRADS[g.id]}">
           <span class="tag ${u.active.includes(g.id) ? 'resume' : ''}">${u.active.includes(g.id) ? '● IN PROGRESS' : g.tag}</span>
           <span class="gi">${g.icon}</span><h3>${g.name}</h3><p>${g.desc}</p></a>`).join('')}
     </div></div>`);
   root.append(el);
+  // Keep the live section fresh while the lobby is open.
+  const refreshLive = () => {
+    if (!el.isConnected) return;
+    $$('[data-live]', el).forEach((x) => (x.textContent = liveCount(x.dataset.live)));
+    $('#lobby-online b', el).textContent = liveState.online || 1;
+    $('#feed', el).innerHTML = liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>';
+  };
+  const offs = ['crash', 'roulette', 'duels', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
+  state.cleanup = () => offs.forEach((f) => f());
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
     const b = html(`<button class="btn btn-primary">🎁 Claim daily +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
@@ -276,7 +443,7 @@ async function renderLobby(root) {
 
 // ----------------------------- Leaderboard -----------------------------------
 async function renderLeaderboard(root, type = 'balance') {
-  const types = { balance: 'Top balance', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
+  const types = { balance: 'Top balance', level: 'Level', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
   const el = html(`<div><div class="section-title" style="margin-top:0"><h1>🏆 Leaderboard</h1><span class="muted lb-rank"></span></div>
     <div class="tabs">${Object.entries(types).map(([k, v]) => `<button class="btn btn-sm ${k === type ? 'btn-primary' : ''}" data-t="${k}">${v}</button>`).join('')}</div>
     <div class="panel table-wrap"><div class="spinner"></div></div></div>`);
@@ -288,7 +455,7 @@ async function renderLeaderboard(root, type = 'balance') {
     $('.table-wrap', el).innerHTML = `<table class="table"><thead><tr><th>#</th><th>Player</th><th style="text-align:right">${types[type]}</th></tr></thead><tbody>
       ${data.rows.map((r, i) => `<tr class="${r.username === data.me ? 'me' : ''}"><td><span class="rank r${i + 1}">${i + 1}</span></td>
         <td>${esc(r.avatar)} <b>${esc(r.username)}</b>${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
-        <td style="text-align:right;font-weight:800" class="${type === 'achievements' ? '' : 'gold'}">${fmt(r.value)}</td></tr>`).join('')}
+        <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? '⭐ ' : ''}${fmt(r.value)}</td></tr>`).join('')}
       </tbody></table>`;
   } catch (e) { $('.table-wrap', el).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
 }
@@ -412,11 +579,15 @@ async function render() {
   if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
   view.innerHTML = '';
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
-  if (!state.user) return renderAuth();
+  if (!state.user) { live.disconnect(); return renderAuth(); }
 
+  live.connect();
   $('#nav').hidden = false;
   $('#nav-avatar').textContent = state.user.avatar;
   updateDailyIndicator();
+  updateLevelChip();
+  updateRewardsDot();
+  updateFriendsBadge();
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   const page = parts[0] || 'lobby';
   $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'play' ? 'lobby' : page)));
@@ -434,6 +605,18 @@ async function render() {
   view.append(root);
   if (page === 'leaderboard') return renderLeaderboard(root);
   if (page === 'profile') return renderProfile(root, parts[1] || 'stats');
+  if (page === 'friends') {
+    const cleanup = await renderFriends(root, { state, ctx: makeCtx(), onChange: updateFriendsBadge });
+    if (root.isConnected) state.cleanup = cleanup; else cleanup();
+    return;
+  }
+  if (page === 'rewards') {
+    return renderRewards(root, {
+      state, setBalance, showUnlocked,
+      onChange: () => { updateRewardsDot(); updateLevelChip(); },
+      claimDaily,
+    });
+  }
   return renderLobby(root);
 }
 
