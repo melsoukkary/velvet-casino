@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Velvet Casino Arcade: Play-Money Games</title>
+  <meta name="description" content="A free casino-style arcade played with fictional currency. No real money, no purchases, no prizes.">
+  <meta name="theme-color" content="#0d0716">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <div class="notice-bar" role="note">
+    🎮 <strong>Play-money only.</strong> <span data-cur-name>Velvet Bucks</span> are fictional, have no cash value and can't be bought, sold or cashed out.
+  </div>
+
+  <header class="nav" id="nav" hidden>
+    <a class="brand" href="#/">
+      <span class="brand-logo">♛</span>
+      <span class="brand-text">Velvet<span>Casino</span></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#/" data-nav="lobby"><span class="ico">🎰</span><span class="lbl">Lobby</span></a>
+      <a href="#/leaderboard" data-nav="leaderboard"><span class="ico">🏆</span><span class="lbl">Leaders</span></a>
+      <a href="#/profile" data-nav="profile"><span class="ico">👤</span><span class="lbl">Profile</span></a>
+    </nav>
+    <div class="nav-right">
+      <button class="icon-btn gift" id="daily-btn" title="Daily reward" aria-label="Daily reward">🎁<span class="dot" hidden></span></button>
+      <button class="icon-btn" id="sound-btn" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+      <div class="balance" id="balance" title="Your balance (fictional currency)">
+        <span class="coin">VB</span>
+        <span class="amount" id="balance-amount">0</span>
+      </div>
+      <a class="avatar-btn" href="#/profile" id="nav-avatar" aria-label="Profile">🦊</a>
+    </div>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <footer class="footer">
+    <p><strong>Velvet Casino Arcade is a free game for entertainment.</strong> All games are simulated.
+      <span data-cur-name>Velvet Bucks</span> are a fictional currency with no real-world value. They cannot be purchased,
+      withdrawn, transferred or exchanged for money, prizes or anything else. No real-money gambling takes place here.
+      Ages 13+.</p>
+    <p class="muted">Real gambling can be addictive. If gambling is affecting you or someone you know, talk to a trusted adult or
+      contact a local support service (in the US: call or text 1-800-GAMBLER).</p>
+  </footer>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <canvas id="fx" class="fx"></canvas>
+</body>
+</html>
