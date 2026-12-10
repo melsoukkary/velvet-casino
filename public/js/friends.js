@@ -78,7 +78,7 @@ export async function renderFriends(root, { state, ctx, onChange }) {
         <button class="btn btn-sm btn-primary" data-act="duel" title="Challenge to a private duel">⚔️ Duel</button>
         <button class="btn btn-sm" data-act="inv-livecrash" title="Invite to Live Crash" ${f.online ? '' : 'disabled'}>🚀</button>
         <button class="btn btn-sm" data-act="inv-liveblackjack" title="Invite to Live Blackjack" ${f.online ? '' : 'disabled'}>♣️</button>
-        <button class="btn btn-sm" data-act="inv-liveholdem" title="Invite to Live Hold'em" ${f.online ? '' : 'disabled'}>♠️</button>
+        <button class="btn btn-sm btn-purple" data-act="gift" title="Send VB">🎁</button>
         <button class="btn btn-sm" data-act="inv-liveroulette" title="Invite to Live Roulette" ${f.online ? '' : 'disabled'}>🌐</button>
         <button class="btn btn-sm btn-ghost" data-act="remove" title="Remove friend">✕</button>`)).join('')
       : '<p class="muted">No friends yet. Add someone by their username above!</p>';
@@ -119,6 +119,7 @@ export async function renderFriends(root, { state, ctx, onChange }) {
       await challengeFriend(name, { cur, liveAction: ctx.live, maxBalance: state.user.balance });
       return;
     }
+    if (act === 'gift') { await ctx.sendGift(name); return; }
     if (act === 'remove') {
       const ok = await ui.modal({ icon: '👥', title: `Remove ${esc(name)}?`, body: '<p>You can add them again later.</p>', buttons: [{ label: 'Keep', value: null }, { label: 'Remove', cls: 'btn-red', value: 'yes' }] });
       if (ok !== 'yes') return;

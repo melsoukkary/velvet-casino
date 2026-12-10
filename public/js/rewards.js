@@ -36,6 +36,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   };
 
   const u = state.user;
+  const wheelVals = state.config.bonusWheel;
   const el = html(`<div>
     <div class="section-title" style="margin-top:0"><h1>🎁 Rewards</h1></div>
     <div class="rewards-top">
@@ -51,6 +52,15 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
         <div class="muted" style="font-size:.85rem">🔥 ${u.daily.streak}-day streak</div>
         <div id="login-slot" style="margin-top:10px"></div>
       </div>
+    </div>
+    <div class="rewards-mid" style="margin-top:18px">
+      <div class="panel bw-panel"><div class="section-title" style="margin:0 0 8px"><h2 style="margin:0">🎡 Bonus Wheel</h2><span class="muted" id="bw-when"></span></div>
+        <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#7c3aed', '#4c1d95', '#a21caf', '#5b21b6', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
+        <button class="btn btn-primary btn-block" id="bw-spin">SPIN FOR FREE</button>
+        <p class="muted" style="font-size:.78rem;margin:8px 0 0">One free spin every 3 hours, whatever your balance.</p></div>
+      <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">⚡ Quick Quests</h2><span class="muted">${data.quickClaims}/${data.quickMax} claimed today</span></div>
+        <p class="muted" style="font-size:.8rem;margin:-4px 0 10px">Short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count.</p>
+        <div class="tasks">${data.quick.map((t, i) => taskCard(t, 'quick', i)).join('')}</div></div>
     </div>
     <div class="two-col" style="margin-top:18px">
       <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">Daily tasks</h2><span class="muted">resets in ${ui.countdown(data.dailyResetAt)}</span></div>
@@ -68,6 +78,42 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
     b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily }); };
     slot.append(b);
   } else slot.append(html(`<span class="muted">Next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
+
+  // Bonus Wheel
+  const spinBtn = $('#bw-spin', el);
+  const wheelEl = $('#bwheel', el);
+  let timer = null;
+  const drawWhen = () => {
+    const bw = state.user.bonusWheel;
+    const ready = bw.available || Date.now() >= bw.nextAt;
+    spinBtn.disabled = !ready;
+    spinBtn.textContent = ready ? 'SPIN FOR FREE' : `Next spin in ${ui.countdown(bw.nextAt)}`;
+    $('#bw-when', el).textContent = ready ? 'Ready!' : '';
+    if (!ready && el.isConnected) timer = setTimeout(drawWhen, 30000);
+  };
+  drawWhen();
+  spinBtn.addEventListener('click', async () => {
+    spinBtn.disabled = true;
+    try {
+      const res = await api.post('/api/bonus-wheel');
+      const n = wheelVals.length;
+      const seg = 360 / n;
+      const target = 360 * 6 + (360 - (res.index * seg + seg / 2));
+      sound.spin();
+      wheelEl.style.transition = 'transform 4s cubic-bezier(.15,.85,.2,1)';
+      wheelEl.style.transform = `rotate(${target}deg)`;
+      await ui.sleep(4100);
+      state.user = res.user;
+      setBalance(res.user.balance);
+      sound.bigWin();
+      ui.confetti(res.prize >= 2000 ? 200 : 90);
+      ui.toast(`Bonus Wheel: <b class="gold">+${fmt(res.prize)} ${esc(cur)}</b>!`, { icon: '🎡', type: 'gold' });
+      showUnlocked(res.unlocked);
+      onChange();
+      clearTimeout(timer);
+      drawWhen();
+    } catch (e) { ui.toastError(e); spinBtn.disabled = false; }
+  });
 
   $$('[data-scope]', el).forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;

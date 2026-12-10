@@ -47,6 +47,7 @@ export async function renderPlayer(root, name, { state, ctx, gameName, gameIcon,
       : r === 'incoming' ? '<button class="btn btn-primary" data-a="accept">Accept friend request</button><button class="btn" data-a="decline">Decline</button>'
       : r === 'outgoing' ? '<span class="pill">Request sent</span><button class="btn btn-sm" data-a="cancel">Cancel</button>'
       : '<button class="btn btn-primary" data-a="request">➕ Add friend</button>';
+    if (r !== 'self') acts.insertAdjacentHTML('beforeend', '<button class="btn btn-purple" data-a="gift">🎁 Send VB</button>');
   }
   drawActs();
 
@@ -55,6 +56,7 @@ export async function renderPlayer(root, name, { state, ctx, gameName, gameIcon,
     if (!b) return;
     const a = b.dataset.a;
     if (a === 'duel') { await challengeFriend(p.username, { cur: cfg.currencyShort, liveAction: ctx.live, maxBalance: state.user.balance }); return; }
+    if (a === 'gift') { await ctx.sendGift(p.username); return; }
     b.disabled = true;
     try {
       if (a === 'inv-livecrash') {

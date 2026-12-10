@@ -3,7 +3,7 @@ const listeners = new Map(); // type -> Set<fn>
 let es = null;
 
 // Latest known state, so pages that open later can render immediately.
-export const liveState = { online: 0, feed: [], crash: null, roulette: null, duels: { open: [], recent: [] }, blackjack: null, holdem: null, connected: false };
+export const liveState = { online: 0, feed: [], crash: null, roulette: null, duels: { open: [], recent: [] }, blackjack: null, pokerLobby: [], poker: null, horses: null, connected: false };
 
 function emit(type, msg) {
   for (const fn of listeners.get(type) || []) { try { fn(msg); } catch (e) { console.error(e); } }
@@ -16,12 +16,15 @@ function apply(msg) {
       Object.assign(liveState, { online: msg.online, feed: msg.feed, crash: msg.crash, roulette: msg.roulette, duels: msg.duels });
       if (liveState.crash) liveState.crash.receivedAt = performance.now();
       if (liveState.roulette) liveState.roulette.receivedAt = performance.now();
-      for (const k of ['blackjack', 'holdem']) { liveState[k] = msg[k] || null; if (liveState[k]) liveState[k].receivedAt = performance.now(); }
+      for (const k of ['blackjack', 'horses']) { liveState[k] = msg[k] || null; if (liveState[k]) liveState[k].receivedAt = performance.now(); }
+      liveState.pokerLobby = msg.pokerLobby || [];
       break;
     case 'blackjack':
-    case 'holdem':
+    case 'horses':
       liveState[msg.type] = { ...msg.state, receivedAt: performance.now() };
       break;
+    case 'pokerlobby': liveState.pokerLobby = msg.tables; break;
+    case 'poker': liveState.poker = { ...msg.table, receivedAt: performance.now() }; break;
     case 'presence': liveState.online = msg.online; break;
     case 'feed': liveState.feed = [msg.item, ...liveState.feed].slice(0, 15); break;
     case 'duels':

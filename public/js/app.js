@@ -26,7 +26,9 @@ import liveCrash from './games/live-crash.js';
 import liveRoulette from './games/live-roulette.js';
 import duels from './games/duels.js';
 import liveBlackjack from './games/live-blackjack.js';
-import liveHoldem from './games/live-holdem.js';
+import pokerRoom from './games/poker-room.js';
+import horses from './games/horses.js';
+import sports from './games/sports.js';
 import { live, liveState } from './live.js';
 import { renderRewards } from './rewards.js';
 import { renderFriends } from './friends.js';
@@ -34,8 +36,10 @@ import { renderShop } from './shop.js';
 import { renderPlayer } from './player.js';
 
 const GAMES = [chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
-const LIVE_GAMES = [liveCrash, liveBlackjack, liveHoldem, liveRoulette, duels];
+const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
+// History rows that aren't games.
+const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill' };
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -233,7 +237,17 @@ live.on('duels', (msg) => {
 });
 
 // Game invites from friends.
-const INVITE_NAMES = { livecrash: '🚀 Live Crash', liveroulette: '🌐 Live Roulette', liveblackjack: '♣️ Live Blackjack', liveholdem: "♠️ Live Hold'em" };
+const INVITE_NAMES = { livecrash: '🚀 Live Crash', liveroulette: '🌐 Live Roulette', liveblackjack: '♣️ Live Blackjack', pokerroom: '♠️ the Poker Room', horses: '🏇 Horse Racing' };
+// Your poker chips went back to your balance (left the table, busted out or kicked for being away).
+live.on('pokerbalance', (msg) => { if (state.user) setBalance(msg.balance); });
+// A sports bet settled.
+live.on('sportsbet', (msg) => {
+  if (!state.user) return;
+  const b = msg.bet;
+  const names = b.legs.map((l) => esc(l.pickName)).join(' + ');
+  if (b.status === 'won') { sound.win(); ui.confetti(80); ui.toast(`🏆 Your bet on <b>${names}</b> won <b class="gold">${fmt(b.payout)} ${esc(state.config.currencyShort)}</b>!`, { icon: '🏟️', type: 'gold', ms: 8000 }); }
+  else if (b.status === 'lost') ui.toast(`Your bet on <b>${names}</b> lost.`, { icon: '🏟️', ms: 5000 });
+});
 live.on('invite', async (msg) => {
   if (!state.user || $('.modal-backdrop')) {
     // Don't stack pop-ups; a toast is enough.
@@ -261,15 +275,54 @@ live.on('invite', async (msg) => {
   }
   const v = await ui.modal({
     icon: '📨', title: `${esc(msg.from.avatar)} ${esc(msg.from.username)} invited you`,
-    body: `<p>Join them at <b>${INVITE_NAMES[msg.game]}</b>?</p>`,
+    body: `<p>Join them at <b>${INVITE_NAMES[msg.game] || esc(msg.game)}</b>${msg.tableName ? ` (table <b>${esc(msg.tableName)}</b>)` : ''}?</p>`,
     buttons: [{ label: 'Not now', value: null }, { label: 'Join', cls: 'btn-primary', value: 'yes' }],
   });
-  if (v === 'yes') location.hash = '#/play/' + msg.game;
+  if (v === 'yes') {
+    if (msg.table) sessionStorage.setItem('vc_poker_open', msg.table);
+    if (location.hash === '#/play/' + msg.game) render(); else location.hash = '#/play/' + msg.game;
+  }
 });
 
 function maybeOfferRefill() {
-  if (!state.user || state.user.balance >= 100) return;
-  ui.toast(`Running low? <a href="#/">Grab a free refill in the Lobby</a>`, { icon: '🪙' });
+  if (!state.user || state.user.balance >= state.config.refill.threshold) return;
+  ui.toast(`Running low? <a href="#/">Grab a free +${fmt(state.config.refill.amount)} refill in the Lobby</a>${state.user.bonusWheel?.available ? ' or <a href="#/rewards">spin the Bonus Wheel</a>' : ''}`, { icon: '🪙', ms: 6000 });
+}
+
+// Someone sent you VB.
+live.on('gift', (msg) => {
+  if (!state.user) return;
+  setBalance(msg.balance);
+  sound.coin();
+  ui.confetti(60);
+  ui.toast(`<b>${esc(msg.from.username)}</b> sent you <b class="gold">${fmt(msg.amount)} ${esc(state.config.currencyShort)}</b>! 🎁`, { icon: esc(msg.from.avatar), type: 'gold', ms: 7000 });
+});
+
+// Send-VB dialog, used from profiles and the Friends page.
+async function sendGift(toName) {
+  const u = state.user;
+  const cur = state.config.currencyShort;
+  const g = u.gifts;
+  if ((u.level || 1) < g.minLevel) return ui.toast(`Reach level ${g.minLevel} to send ${esc(cur)}. Play a few rounds first!`, { icon: '🔒' });
+  const left = Math.max(0, g.maxPerDay - g.sentToday);
+  const v = await ui.modal({
+    icon: '🎁', title: `Send ${esc(cur)} to ${esc(toName)}`,
+    body: `<label class="field"><span>Amount</span><input type="number" id="gift-amt" min="${g.min}" max="${Math.min(left, u.balance)}" value="${Math.min(1000, left, u.balance)}"></label>
+      <div class="row" style="gap:6px;margin:-4px 0 10px">${[100, 500, 1000, 5000].map((n) => `<button type="button" class="btn btn-sm" data-amt="${n}">${fmt(n)}</button>`).join('')}</div>
+      <p class="muted" style="font-size:.82rem">You can send ${fmt(left)} more ${esc(cur)} today. Gifts can't be undone. ${esc(state.config.currencyName)} are play money with no real value.</p>`,
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Send', cls: 'btn-primary', value: 'send' }],
+    onOpen: (box) => box.querySelectorAll('[data-amt]').forEach((b) => b.addEventListener('click', () => { box.querySelector('#gift-amt').value = b.dataset.amt; })),
+    collect: (box) => Number(box.querySelector('#gift-amt').value),
+  });
+  if (!v || v.value !== 'send') return;
+  try {
+    const res = await api.post('/api/gift', { username: toName, amount: v.data });
+    state.user = res.user;
+    setBalance(res.user.balance);
+    showUnlocked(res.unlocked);
+    sound.coin();
+    ui.toast(`Sent <b class="gold">${fmt(res.amount)} ${esc(cur)}</b> to <b>${esc(res.to)}</b>.`, { icon: '🎁', type: 'success' });
+  } catch (e) { ui.toastError(e); }
 }
 
 // --------------------------- Daily reward ------------------------------------
@@ -372,10 +425,11 @@ const GRADS = {
   chicken: 'linear-gradient(135deg,#facc15,#b45309 55%,#3f1d02)', pump: 'linear-gradient(135deg,#ec4899,#6d28d9 60%,#1e0b3d)',
   scratch: 'linear-gradient(135deg,#94a3b8,#475569 50%,#1e1b4b)', dragontiger: 'linear-gradient(135deg,#dc2626,#7c2d12 50%,#a16207)',
   livecrash: 'linear-gradient(135deg,#f97316,#7c2d12 60%,#3b0a6b)', liveroulette: 'linear-gradient(135deg,#dc2626,#450a0a 60%,#3b0a6b)', duel: 'linear-gradient(135deg,#eab308,#422006 60%,#3b0a6b)',
-  liveblackjack: 'linear-gradient(135deg,#16a34a,#052e16 60%,#3b0a6b)', liveholdem: 'linear-gradient(135deg,#2563eb,#0b1a45 60%,#3b0a6b)',
+  liveblackjack: 'linear-gradient(135deg,#16a34a,#052e16 60%,#3b0a6b)', pokerroom: 'linear-gradient(135deg,#2563eb,#0b1a45 60%,#3b0a6b)',
+  horses: 'linear-gradient(135deg,#a16207,#3f2a06 55%,#14532d)', sports: 'linear-gradient(135deg,#0ea5e9,#0c4a6e 55%,#14532d)',
 };
 
-const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : id);
+const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : EXTRA_NAMES[id] || id);
 function feedRow(f) {
   return `<div class="feed-row"><span>${ui.who(f)}</span><span class="muted">${esc(gameName(f.game))}</span>
     <span class="gold">${f.mult}x</span><span class="win">+${fmt(f.profit)}</span></div>`;
@@ -383,11 +437,14 @@ function feedRow(f) {
 function liveCount(id) {
   if (id === 'livecrash') { const n = liveState.crash?.bets?.length || 0; return n ? `${n} in this round` : 'Join the next round'; }
   if (id === 'liveroulette') { const n = liveState.roulette?.bets?.length || 0; return n ? `${n} at the table` : 'Table is open'; }
-  if (id === 'liveblackjack' || id === 'liveholdem') {
-    const t = liveState[id === 'liveblackjack' ? 'blackjack' : 'holdem'];
+  if (id === 'liveblackjack') {
+    const t = liveState.blackjack;
     const n = t?.seats?.length || 0;
     return n ? `${n}/${t.seatsMax} seats taken` : 'Seats open';
   }
+  if (id === 'pokerroom') { const n = (liveState.pokerLobby || []).reduce((a, t) => a + t.players, 0); return n ? `${n} playing now` : 'Open a table with friends'; }
+  if (id === 'horses') { const h = liveState.horses; return h ? (h.phase === 'betting' ? `Race ${h.round} · betting open` : `Race ${h.round} · ${h.phase === 'racing' ? 'racing now!' : 'results'}`) : 'A race every minute'; }
+  if (id === 'sports') return 'Real games · real scores';
   const n = liveState.duels?.open?.length || 0;
   return n ? `${n} open duel${n === 1 ? '' : 's'}` : 'Start a duel';
 }
@@ -437,7 +494,7 @@ async function renderLobby(root) {
     $('#lobby-online b', el).textContent = liveState.online || 1;
     $('#feed', el).innerHTML = liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>';
   };
-  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'holdem', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
+  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => offs.forEach((f) => f());
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
@@ -629,7 +686,7 @@ async function render() {
   view.append(root);
   if (page === 'leaderboard') return renderLeaderboard(root);
   if (page === 'profile') return renderProfile(root, parts[1] || 'stats');
-  const pageCtx = () => ({ ...makeCtx(), setBalance, showUnlocked });
+  const pageCtx = () => ({ ...makeCtx(), setBalance, showUnlocked, sendGift });
   if (page === 'shop') return renderShop(root, { state, setBalance, showUnlocked, onChange: updateNavAvatar });
   if (page === 'u' && parts[1]) {
     let name = parts[1];

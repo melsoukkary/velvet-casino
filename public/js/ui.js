@@ -35,12 +35,14 @@ export function toast(msg, { icon = 'ℹ️', type = '', ms = 3500 } = {}) {
 export const toastError = (e) => toast(esc(e.message || e), { icon: '⚠️', type: 'error' });
 
 // --------------------------------- Modal -------------------------------------
-export function modal({ icon = '', title = '', body = '', buttons = [{ label: 'OK', cls: 'btn-primary' }], dismissable = true }) {
+// `collect(box)` (optional) reads form values: the promise then resolves to { value, data }.
+export function modal({ icon = '', title = '', body = '', buttons = [{ label: 'OK', cls: 'btn-primary' }], dismissable = true, onOpen = null, collect = null }) {
   return new Promise((resolve) => {
     const root = $('#modal-root');
     const el = html(`<div class="modal-backdrop"><div class="modal panel" role="dialog" aria-modal="true">
       ${icon ? `<div class="big">${icon}</div>` : ''}<h2>${title}</h2><div>${body}</div><div class="actions"></div></div></div>`);
-    const close = (v) => { el.remove(); resolve(v); };
+    const close = (v) => { const data = collect ? collect(el) : undefined; el.remove(); resolve(collect ? { value: v, data } : v); };
+    if (onOpen) setTimeout(() => onOpen(el));
     buttons.forEach((b, i) => {
       const btn = html(`<button class="btn ${b.cls || ''}">${b.label}</button>`);
       btn.onclick = () => close(b.value ?? i);
@@ -161,8 +163,7 @@ export function bigWin(res) {
     setTimeout(() => el.remove(), 350);
     if (bigWinEl === el) bigWinEl = null;
   };
-  el.addEventListener('click', close);
-  setTimeout(close, 3200);
+  setTimeout(close, 2600); // never blocks clicks (pointer-events: none), so play can continue
 }
 
 // ------------------------------- Bet control ---------------------------------
