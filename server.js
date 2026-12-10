@@ -201,6 +201,21 @@ function refillInfo(u) {
   const readyAt = (u.lastRefill || 0) + CONFIG.refillCooldownMs;
   return { eligible: u.balance < CONFIG.refillThreshold, available: u.balance < CONFIG.refillThreshold && Date.now() >= readyAt, nextAt: readyAt, amount: CONFIG.refillAmount };
 }
+// Bonus Wheel segments: value + weight (out of 10,000). Average ≈ 920 VB per spin.
+const BONUS_WHEEL = [
+  { v: 250, w: 3000 }, { v: 500, w: 2800 }, { v: 750, w: 1700 }, { v: 1000, w: 1200 },
+  { v: 2000, w: 800 }, { v: 5000, w: 400 }, { v: 10000, w: 100 },
+];
+function bonusWheelInfo(u) {
+  const nextAt = ((u.bonusWheel && u.bonusWheel.last) || 0) + CONFIG.bonusWheelCooldownMs;
+  return { available: Date.now() >= nextAt, nextAt };
+}
+function giftDay(u) {
+  const d = todayKey();
+  if (!u.gifts || u.gifts.day !== d) u.gifts = { day: d, sent: 0, received: 0 };
+  return u.gifts;
+}
+
 function publicUser(u) {
   return {
     username: u.username,
@@ -218,6 +233,8 @@ function publicUser(u) {
     tasksClaimable: tasks.claimable(u),
     friendRequests: friends.pendingCount(u),
     cosmetics: shop.view(u),
+    bonusWheel: bonusWheelInfo(u),
+    gifts: { sentToday: giftDay(u).sent, maxPerDay: CONFIG.giftMaxPerDay, min: CONFIG.giftMin, minLevel: CONFIG.giftMinLevel },
   };
 }
 
@@ -238,6 +255,8 @@ route('GET', '/api/config', () => ({
   gameNames: tasks.GAME_NAMES,
   shop: shop.ITEMS,
   emotes: live ? live.EMOTES : [],
+  bonusWheel: BONUS_WHEEL.map((s) => s.v),
+  refill: { amount: CONFIG.refillAmount, threshold: CONFIG.refillThreshold },
 }));
 
 route('GET', '/api/tasks', (req, res, body, ctx) => {
@@ -247,7 +266,7 @@ route('GET', '/api/tasks', (req, res, body, ctx) => {
 }, { auth: true });
 
 route('POST', '/api/tasks/claim', (req, res, body, ctx) => {
-  const scope = body.scope === 'weekly' ? 'weekly' : 'daily';
+  const scope = body.scope === 'weekly' || body.scope === 'quick' ? body.scope : 'daily';
   const index = body.index === 'bonus' ? 'bonus' : Number(body.index);
   const reward = tasks.claim(ctx.user, scope, index);
   const unlocked = achievements.check(ctx.user, {});
@@ -402,6 +421,54 @@ route('POST', '/api/refill', (req, res, body, ctx) => {
   return { reward: CONFIG.refillAmount, user: publicUser(u) };
 }, { auth: true });
 
+// Free Bonus Wheel: one spin every few hours, any balance.
+route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
+  const u = ctx.user;
+  const info = bonusWheelInfo(u);
+  if (!info.available) throw new HttpError(400, `Your next free spin is ready in ${Math.ceil((info.nextAt - Date.now()) / 60000)} min.`);
+  let x = crypto.randomInt(10000);
+  let index = 0;
+  for (; index < BONUS_WHEEL.length - 1; index++) { if (x < BONUS_WHEEL[index].w) break; x -= BONUS_WHEEL[index].w; }
+  const prize = BONUS_WHEEL[index].v;
+  u.balance += prize;
+  u.bonusWheel = { last: Date.now() };
+  u.history.unshift({ t: Date.now(), game: 'bonuswheel', bet: 0, payout: prize, details: `Bonus Wheel: +${prize}` });
+  if (u.history.length > 100) u.history.length = 100;
+  const unlocked = achievements.check(u, {});
+  db.save();
+  return { prize, index, unlocked, user: publicUser(u) };
+}, { auth: true });
+
+// Send VB to another player (play money only).
+route('POST', '/api/gift', (req, res, body, ctx) => {
+  const u = ctx.user;
+  rateLimit('gift:' + u.username, 10, 60000);
+  const name = String(body.username || '').trim().toLowerCase();
+  const to = /^[a-z0-9_]{3,16}$/.test(name) ? db.data.users[name] : null;
+  if (!to) throw new HttpError(404, 'No player with that username.');
+  if (to === u) throw new HttpError(400, "You can't send VB to yourself.");
+  const amount = Math.floor(Number(body.amount));
+  if (!Number.isFinite(amount) || amount < CONFIG.giftMin) throw new HttpError(400, `The smallest gift is ${CONFIG.giftMin} VB.`);
+  if ((u.level || 1) < CONFIG.giftMinLevel) throw new HttpError(403, `Reach level ${CONFIG.giftMinLevel} to send VB (play a few rounds first).`);
+  if (amount > u.balance) throw new HttpError(400, `Not enough ${CONFIG.currencyName}.`);
+  const g = giftDay(u), tg = giftDay(to);
+  if (g.sent + amount > CONFIG.giftMaxPerDay) throw new HttpError(400, `You can send up to ${CONFIG.giftMaxPerDay.toLocaleString()} VB per day (${(CONFIG.giftMaxPerDay - g.sent).toLocaleString()} left today).`);
+  if (tg.received + amount > CONFIG.giftReceiveMaxPerDay) throw new HttpError(400, `${to.username} can't receive that much more today. Try a smaller amount.`);
+  u.balance -= amount;
+  to.balance += amount;
+  g.sent += amount;
+  tg.received += amount;
+  const now = Date.now();
+  u.history.unshift({ t: now, game: 'gift', bet: 0, payout: 0, details: `Sent ${amount} to ${to.username}` });
+  to.history.unshift({ t: now, game: 'gift', bet: 0, payout: 0, details: `Received ${amount} from ${u.username}` });
+  for (const x of [u, to]) if (x.history.length > 100) x.history.length = 100;
+  u.stats.giftsSent = (u.stats.giftsSent || 0) + amount;
+  const unlocked = achievements.check(u, {});
+  db.save();
+  if (live) live.notify(name, { type: 'gift', amount, balance: to.balance, from: { username: u.username, avatar: u.avatar, ...shop.look(u) } });
+  return { amount, to: to.username, unlocked, user: publicUser(u) };
+}, { auth: true });
+
 route('GET', '/api/history', (req, res, body, ctx) => ({ history: ctx.user.history }), { auth: true });
 
 route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
@@ -474,7 +541,7 @@ const server = http.createServer(async (req, res) => {
     let r = routes[`${req.method} ${p}`];
     let gameParams = null, liveParams = null;
     const gm = p.match(/^\/api\/game\/([a-z]+)\/([a-z]+)$/);
-    const lm = p.match(/^\/api\/live\/(crash|roulette|duel|emote|blackjack|holdem)\/([a-z]+)$/);
+    const lm = p.match(/^\/api\/live\/(crash|roulette|duel|emote|blackjack|poker|horses|sports)\/([a-z]+)$/);
     if (!r && gm && req.method === 'POST') { r = { auth: true }; gameParams = [gm[1], gm[2]]; }
     if (!r && lm && req.method === 'POST') { r = { auth: true }; liveParams = [lm[1], lm[2]]; }
     if (!r) throw new HttpError(404, 'Not found.');
