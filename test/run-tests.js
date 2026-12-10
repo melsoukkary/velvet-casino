@@ -122,7 +122,7 @@ function rtp(game, action, body, n) {
   await test('hi-lo and tower full rounds', () => {
     const u = fakeUser(1e7);
     for (let i = 0; i < 20000; i++) {
-      let s = engine.handle(u, 'hilo', 'start', { bet: 10 });
+      let s = engine.handle(u, 'hilo', 'start', { bet: 1000 });
       for (let g = 0; g < 3 && s.state === 'playing'; g++) s = engine.handle(u, 'hilo', 'guess', { dir: s.card.r <= 7 ? 'higher' : 'lower' });
       if (s.state === 'playing') engine.handle(u, 'hilo', 'cashout', {});
     }
@@ -167,6 +167,130 @@ function rtp(game, action, body, n) {
     const got = achievements.check(u, { bet: 10, payout: 20, mult: 2 });
     assert.ok(got.some((a) => a.id === 'first_win'));
     assert.strictEqual(achievements.check(u, { bet: 10, payout: 20, mult: 2 }).length, 0);
+  });
+  await test("hold'em 7-card evaluator + comparisons", () => {
+    const { bestHand, cmpScore } = createEngine._test;
+    assert.strictEqual(bestHand(C('As Ks Qs Js Ts 2d 3c')).name, 'Royal Flush');
+    assert.strictEqual(bestHand(C('9h Kh Qh Jh Th 2d 3c')).name, 'Straight Flush');
+    assert.strictEqual(bestHand(C('As 2d 3c 4h 5s Kd Kc')).name, 'Straight');
+    assert.strictEqual(bestHand(C('7h 7d 7c 3s 3h 3d 2c')).name, 'Full House');
+    assert.strictEqual(bestHand(C('2h 7h 9h Jh 4h 4d 4c')).name, 'Flush');
+    assert.strictEqual(bestHand(C('2h 2d 9h 9s 4h 4d Ac')).name, 'Two Pair');
+    assert.strictEqual(bestHand(C('2h 5d 9h Js 4h 8d Ac')).name, 'High Card');
+    // Kickers decide equal pairs; wheel straight is the lowest straight.
+    const a = bestHand(C('Ah Ad Kh 9s 4c 3d 2c')).score, b = bestHand(C('As Ac Qh 9d 4h 3s 2d')).score;
+    assert.ok(cmpScore(a, b) > 0);
+    assert.ok(cmpScore(bestHand(C('As 2d 3c 4h 5s 9d Jc')).score, bestHand(C('2s 3d 4c 5h 6s 9h Jd')).score) < 0);
+    assert.strictEqual(cmpScore(bestHand(C('As Kd 7c 7h 2s 3d 9c')).score, bestHand(C('Ac Kh 7d 7s 2h 3c 9d')).score), 0);
+  });
+  await test('chicken, pump, scratch & dragon tiger RTP', () => {
+    const u = fakeUser(1e9);
+    for (const mode of ['easy', 'medium', 'hard', 'daredevil']) {
+      const start = { w: u.stats.wagered, p: u.stats.won };
+      for (let i = 0; i < 40000; i++) {
+        let s = engine.handle(u, 'chicken', 'start', { bet: 1000, mode });
+        for (let l = 0; l < 3 && s.state === 'playing'; l++) s = engine.handle(u, 'chicken', 'step', {});
+        if (s.state === 'playing') engine.handle(u, 'chicken', 'cashout', {});
+      }
+      const r = (u.stats.won - start.p) / (u.stats.wagered - start.w);
+      assert.ok(r > 0.95 && r < 1.03, `chicken ${mode} ${r}`);
+    }
+    for (const risk of ['low', 'medium', 'high', 'extreme']) {
+      const start = { w: u.stats.wagered, p: u.stats.won };
+      for (let i = 0; i < 40000; i++) {
+        let s = engine.handle(u, 'pump', 'start', { bet: 1000, risk });
+        for (let l = 0; l < 2 && s.state === 'playing'; l++) s = engine.handle(u, 'pump', 'pump', {});
+        if (s.state === 'playing') engine.handle(u, 'pump', 'cashout', {});
+      }
+      const r = (u.stats.won - start.p) / (u.stats.wagered - start.w);
+      assert.ok(r > 0.95 && r < 1.03, `pump ${risk} ${r}`);
+    }
+    const { SCRATCH_PRIZES } = createEngine._test;
+    const exact = SCRATCH_PRIZES.reduce((a, p) => a + p.p * p.mult, 0);
+    assert.ok(exact > 0.94 && exact < 0.98, 'scratch exact ' + exact);
+    const card = engine.handle(fakeUser(), 'scratch', 'buy', { bet: 10 });
+    assert.strictEqual(card.cells.length, 9);
+    if (card.prize) assert.strictEqual(card.cells.filter((c) => c === card.prize.sym).length, 3);
+    for (const sym of new Set(card.cells)) if (!card.prize || sym !== card.prize.sym) assert.ok(card.cells.filter((c) => c === sym).length <= 2);
+    const sr = rtp('scratch', 'buy', { bet: 100 }, 200000);
+    assert.ok(sr > 0.85 && sr < 1.07, 'scratch sim ' + sr);
+    const dr = rtp('dragontiger', 'deal', { dragon: 100 }, 200000);
+    assert.ok(dr > 0.94 && dr < 0.985, 'dragon ' + dr);
+    assert.throws(() => engine.handle(fakeUser(), 'dragontiger', 'deal', {}));
+  });
+  await test('live blackjack & hold\'em tables: flow, privacy, money conservation', () => {
+    const createTables = require('../server/tables');
+    const users = {};
+    const pushes = [];
+    const settle = (key, game, bet, payout, details, ev) => engine.finish(users[key], game, bet, payout, details, ev);
+    const t = createTables({
+      engine, cfg: { maxBet: 1e6 }, settle, manual: true, hasClients: () => true, save: () => {},
+      userOf: (k) => users[k], pub: (u) => ({ username: u.username, avatar: '🙂', level: 1 }),
+      pushEach: (fn) => { pushes.push(fn('a'), fn('b')); },
+    });
+    for (const k of ['a', 'b', 'c']) users[k] = { ...fakeUser(100000), username: k.toUpperCase() };
+    let now = Date.now();
+    for (let round = 0; round < 300; round++) {
+      // Blackjack: a stands on 17+, b doubles on 10/11, c sits out sometimes
+      t.actions['blackjack/bet'](users.a, 'a', { bet: 100 });
+      t.actions['blackjack/bet'](users.b, 'b', { bet: 50 });
+      if (round % 2) t.actions['blackjack/bet'](users.c, 'c', { bet: 10 });
+      assert.throws(() => t.actions['blackjack/bet'](users.a, 'a', { bet: 100 }));
+      // Hold'em antes
+      t.actions['holdem/bet'](users.a, 'a', { bet: 20 });
+      t.actions['holdem/bet'](users.b, 'b', { bet: 40 });
+      now += 12500; t._tick(now);
+      // Hold'em: privacy, then decisions (before any timeout tick below moves the table on)
+      const ha = t.heSnapshot('a'), hb = t.heSnapshot('b');
+      assert.strictEqual(ha.phase, 'decide');
+      assert.strictEqual(ha.board.length, 3);
+      assert.ok(ha.seats.find((s) => s.username === 'A').cards.every(Boolean));
+      assert.ok(ha.seats.find((s) => s.username === 'B').cards.every((c) => c === null), "can't see B's cards");
+      assert.ok(hb.seats.find((s) => s.username === 'A').cards.every((c) => c === null), "B can't see A's cards");
+      assert.ok(ha.dealer.every((c) => c === null));
+      t.actions['holdem/call'](users.a, 'a');
+      if (round % 3) t.actions['holdem/fold'](users.b, 'b'); // otherwise b times out (= fold)
+      const bs = t.bjSnapshot();
+      if (bs.phase === 'playing') {
+        assert.strictEqual(bs.dealer[1], null, 'hole card hidden');
+        for (let i = 0; i < 10 && t.bjSnapshot().phase === 'playing'; i++) {
+          for (const k of ['a', 'b']) {
+            const s = t.bjSnapshot().seats.find((x) => x.username === k.toUpperCase());
+            if (!s || s.status !== 'playing') continue;
+            if (k === 'b' && s.cards.length === 2 && (s.total === 10 || s.total === 11)) t.actions['blackjack/double'](users.b, 'b');
+            else if (s.total < 17) t.actions['blackjack/hit'](users[k], k);
+            else t.actions['blackjack/stand'](users[k], k);
+          }
+        }
+        // c never acts: timeout stands for them
+        if (t.bjSnapshot().phase === 'playing') t._bjTick(now + 15500);
+      }
+      assert.strictEqual(t.bjSnapshot().phase, 'result');
+      assert.ok(t.bjSnapshot().dealer.every(Boolean), 'hole card shown at result');
+      if (t.heSnapshot('a').phase === 'decide') t._heTick(now + 15500);
+      now += 15500;
+      const hr = t.heSnapshot('b');
+      assert.strictEqual(hr.phase, 'result');
+      assert.strictEqual(hr.board.length, 5);
+      assert.ok(hr.seats.find((s) => s.username === 'A').cards.every(Boolean), 'called hands shown at showdown');
+      now += 8000; t._tick(now);
+      assert.strictEqual(t.bjSnapshot().phase, 'betting');
+      assert.strictEqual(t.heSnapshot('a').phase, 'betting');
+      assert.strictEqual(t.bjSnapshot().seats.length, 0);
+    }
+    for (const k of ['a', 'b', 'c']) {
+      const u = users[k];
+      assert.strictEqual(u.balance, 100000 - u.stats.wagered + u.stats.won, `money conserved for ${k}`);
+    }
+    // Ante needs room to call; refunds on shutdown
+    const poor = { ...fakeUser(50), username: 'P' };
+    users.p = poor;
+    assert.throws(() => t.actions['holdem/bet'](poor, 'p', { bet: 20 }));
+    assert.strictEqual(poor.balance, 50);
+    t.actions['blackjack/bet'](poor, 'p', { bet: 30 });
+    t.refundInFlight();
+    assert.strictEqual(poor.balance, 50);
+    assert.ok(pushes.some((m) => m.type === 'holdem') && pushes.some((m) => m.type === 'blackjack'));
   });
 
   console.log('End-to-end API');
@@ -428,6 +552,55 @@ function rtp(game, action, body, n) {
         streams.forEach((c) => c.abort());
         cookie = savedCookie;
       }
+    });
+    await test('chicken, pump, scratch, dragon tiger over HTTP', async () => {
+      const g = async (game, action, body) => { const r = await call('POST', `/api/game/${game}/${action}`, body); assert.strictEqual(r.status, 200, `${game}/${action}: ${JSON.stringify(r.data)}`); return r.data; };
+      let c = await g('chicken', 'start', { bet: 10, mode: 'easy' });
+      assert.strictEqual(c.lane, 0);
+      assert.strictEqual((await call('POST', '/api/game/chicken/cashout', {})).status, 400);
+      c = await g('chicken', 'step', {});
+      if (c.state === 'playing') c = await g('chicken', 'cashout', {});
+      assert.ok(c.done);
+      let p = await g('pump', 'start', { bet: 10, risk: 'low' });
+      p = await g('pump', 'pump', {});
+      if (p.state === 'playing') p = await g('pump', 'cashout', {});
+      assert.ok(p.done);
+      const s = await g('scratch', 'buy', { bet: 10 });
+      assert.strictEqual(s.cells.length, 9);
+      const d = await g('dragontiger', 'deal', { dragon: 10, tie: 5 });
+      assert.ok(['dragon', 'tiger', 'tie'].includes(d.winner));
+    });
+    await test('shop, public profiles, emotes, live card tables over HTTP', async () => {
+      const cfgRes = (await call('GET', '/api/config')).data;
+      assert.ok(cfgRes.shop.length >= 20 && cfgRes.emotes.length >= 5);
+      const before = (await call('GET', '/api/me')).data.user.balance;
+      const b = await call('POST', '/api/shop/buy', { id: 'name_mint' });
+      assert.strictEqual(b.status, 200, JSON.stringify(b.data));
+      assert.strictEqual(b.data.user.balance, before - 3000 + (b.data.unlocked || []).reduce((a, x) => a + x.reward, 0));
+      assert.strictEqual(b.data.shop.color, 'name_mint');
+      assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'name_mint' })).status, 400);
+      assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'frame_prism' })).status, 400); // level-locked
+      assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'frame', id: 'frame_gold' })).status, 400); // not owned
+      assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'color', id: null })).data.shop.color, null);
+      assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'color', id: 'name_mint' })).status, 200);
+      const pl = await call('GET', '/api/player?u=player_b');
+      assert.strictEqual(pl.status, 200);
+      assert.strictEqual(pl.data.player.username, 'Player_B');
+      assert.strictEqual(pl.data.player.relation, 'none');
+      assert.strictEqual((await call('GET', '/api/player?u=tester_1')).data.player.relation, 'self');
+      assert.strictEqual((await call('GET', '/api/player?u=no_one_xyz')).status, 404);
+      const lb = await call('GET', '/api/leaderboard?type=balance');
+      assert.strictEqual(lb.data.rows.find((r) => r.username === 'Tester_1').color, 'name_mint');
+      assert.strictEqual((await call('POST', '/api/live/emote/send', { game: 'liveblackjack', i: 1 })).status, 200);
+      assert.notStrictEqual((await call('POST', '/api/live/emote/send', { game: 'liveblackjack', i: 1 })).status, 200); // cooldown
+      assert.strictEqual((await call('POST', '/api/live/emote/send', { game: 'slots', i: 1 })).status, 400);
+      // Live tables accept a seat during betting
+      let r = null;
+      for (let tries = 0; tries < 60; tries++) { r = await call('POST', '/api/live/blackjack/bet', { bet: 10 }); if (r.status === 200) break; await new Promise((res) => setTimeout(res, 500)); }
+      assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+      for (let tries = 0; tries < 60; tries++) { r = await call('POST', '/api/live/holdem/bet', { bet: 10 }); if (r.status === 200) break; await new Promise((res) => setTimeout(res, 500)); }
+      assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+      assert.strictEqual((await call('POST', '/api/live/holdem/nope', {})).status, 404);
     });
     await test('logout and login with wrong/right password', async () => {
       await call('POST', '/api/logout');
