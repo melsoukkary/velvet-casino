@@ -3,11 +3,13 @@
 A free, browser-based casino-style arcade played **only** with a fictional currency, **Velvet Bucks (VB)**.
 No real money, no purchases, no withdrawals, no prizes, and no payment processors of any kind.
 
-- **15 solo games:** Slots, Blackjack, Roulette (European), Crash, Mines, Plinko, Poker (Jacks or Better video poker), Baccarat, Keno, Hi-Lo, Tower, Limbo, Lucky Wheel, Dice, Coin Flip
-- **Live multiplayer (3 games):** Live Crash (everyone rides the same rocket), Live Roulette (a shared table on a timer) and Coin Flip Duels (player vs player, or play the house). The lobby shows who's online and a live big-wins feed. Uses Server-Sent Events, so there are still no dependencies.
-- **Friends:** add players by username, accept or decline requests, see who's online, challenge a friend to a private coin flip duel, or invite them to Live Crash / Live Roulette (they get a pop-up to join)
+- **19 solo games:** Chicken Dash, Slots, Blackjack, Roulette (European), Crash, Mines, Plinko, Balloon Pump, Poker (Jacks or Better video poker), Scratch Cards, Baccarat, Dragon Tiger, Keno, Hi-Lo, Tower, Limbo, Lucky Wheel, Dice, Coin Flip
+- **Live multiplayer (5 games):** Live Crash (everyone rides the same rocket), Live Blackjack (up to 7 seats against one dealer), Live Hold'em (Casino Hold'em: shared board, private hole cards, everyone plays the dealer), Live Roulette (a shared table on a timer) and Coin Flip Duels (player vs player, or play the house). Preset emoji reactions (no free text chat). The lobby shows who's online and a live big-wins feed. Uses Server-Sent Events, so there are still no dependencies.
+- **Friends:** add players by username, accept or decline requests, see who's online, challenge a friend to a private coin flip duel, or invite them to any live table (they get a pop-up to join)
+- **Profiles & shop:** public player profiles (stats, favourite game, achievements, add/challenge buttons) and a cosmetics shop where VB buys avatar frames (some animated), name colours and rare avatars. Cosmetics show up everywhere your name does.
+- **Animations:** card dealing and flipping, flying chips, a full-screen BIG / MEGA / LEGENDARY WIN moment with a coin shower for 10x+ wins, animated lobby cards and page transitions (all disabled with "reduce motion")
 - **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks with progress bars, claimable rewards and a bonus for finishing a full set, all on the Rewards page
-- **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards (balance, wins, level and more), game history, per-game statistics, 19 achievements with VB rewards, synthesized sound effects and animations
+- **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards (balance, wins, level and more), game history, per-game statistics, 21 achievements with VB rewards, synthesized sound effects and animations
 - **Responsible design:** fictional-currency notices on every page, 13+ age check at sign-up (birth year is checked, never stored), a required "this is fictional" confirmation, optional break reminders showing play time and session result, no purchase flow anywhere
 - **Zero dependencies:** plain Node.js (18+) server plus vanilla HTML/CSS/JS. No `npm install` and no build step. The whole thing is about 150 KB.
 
@@ -139,6 +141,12 @@ Use `pm2` or a systemd service to keep it running and restart on reboot.
 | Tower | 8 floors. Easy: 4 tiles, 1 trap; Medium: 3 tiles, 1 trap; Hard: 2 tiles, 1 trap. Multiplier = 0.99 × fair odds | 99% |
 | Limbo | Pick a target multiplier; win if the result reaches it. Win chance = 0.99 / target | 99% |
 | Lucky Wheel | 30 segments, low/medium/high risk layouts (up to 29.4x) | 96% / 98.3% / 98% |
+| Chicken Dash | Cross lanes one at a time; each lane has a fixed hit chance (easy 4% … daredevil 35%). Multiplier = 0.99 / survival chance | 99% |
+| Balloon Pump | 25 slots with 1/3/5/10 pops. Multiplier = 0.99 × fair odds; cash out any time | 99% |
+| Scratch Cards | 9 cells; three matching symbols win 1x–100x | 96% |
+| Dragon Tiger | One card each, higher wins (ace low). Dragon/Tiger 1:1 (half back on a tie), Tie 11:1 | 96.2% / tie 92.3% |
+| Live Blackjack | 6 decks per hand, dealer peeks and stands on all 17s, BJ 3:2, double on first two cards, no split. 12 s to bet, 15 s to act (timeout = stand) | ≈ 99% |
+| Live Hold'em | Casino Hold'em. Ante, see your 2 cards + flop, then call (2× ante) or fold. Dealer qualifies with 4-4+. Ante bonus 1:1 up to 100:1 (royal), call 1:1 | ≈ 97–98% |
 | Live Crash | Same rules as Crash, shared round: 8 s betting window, everyone sees the same rocket | 99% |
 | Live Roulette | Same rules as Roulette, shared table: 15 s to place chips, then one spin for everyone | 97.3% |
 | Coin Flip Duels | Create a duel (pick a side) or join one. Winner gets 1.96× their bet. You can play the house or cancel for a full refund | 98% |
@@ -154,7 +162,9 @@ server/games.js        Game engine: every outcome is decided here
 server/achievements.js Achievement definitions + unlock checks
 server/tasks.js        XP, levels, daily/weekly tasks
 server/live.js         Live multiplayer: SSE hub, Live Crash, Live Roulette, Duels
+server/tables.js       Live Blackjack and Live Hold'em shared tables
 server/friends.js      Friends list, requests, game invites
+server/shop.js         Cosmetics shop (frames, name colours, rare avatars)
 server/store.js        Atomic JSON-file or Upstash Redis storage
 public/index.html      App shell
 public/css/style.css   Theme (dark, purple and gold), animations, responsive layout
@@ -163,6 +173,9 @@ public/js/ui.js        Shared UI helpers (bet control, cards, toasts, modals, co
 public/js/sound.js     Web Audio sound effects (no audio files)
 public/js/live.js      Shared live connection (EventSource) and live state
 public/js/rewards.js   Rewards page (level, tasks, claims)
+public/js/friends.js   Friends page    public/js/shop.js  Shop    public/js/player.js  Public profiles
+public/js/emotes.js    Emoji reactions in live games
+public/js/table-ui.js  Shared helpers for the live card tables
 public/js/games/*.js   One file per game (rendering and animation)
 test/run-tests.js      Tests
 ```

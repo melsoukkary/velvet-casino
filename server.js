@@ -15,6 +15,7 @@ const createEngine = require('./server/games');
 const tasks = require('./server/tasks');
 const createLive = require('./server/live');
 const createFriends = require('./server/friends');
+const shop = require('./server/shop');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
@@ -171,6 +172,7 @@ function newUser(username, pass) {
     friends: [],
     friendReqIn: [],
     friendReqOut: [],
+    cosmetics: { owned: [], frame: null, color: null },
   };
 }
 
@@ -181,6 +183,7 @@ function migrateUser(u) {
   if (u.tasks === undefined) u.tasks = null;
   u.active = u.active || {};
   friends.ensure(u);
+  shop.ensure(u);
   for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
   return u;
 }
@@ -214,6 +217,7 @@ function publicUser(u) {
     xpToNext: tasks.xpToNext(u.level),
     tasksClaimable: tasks.claimable(u),
     friendRequests: friends.pendingCount(u),
+    cosmetics: shop.view(u),
   };
 }
 
@@ -232,6 +236,8 @@ route('GET', '/api/config', () => ({
   achievements: achievements.DEFS,
   games: engine.info,
   gameNames: tasks.GAME_NAMES,
+  shop: shop.ITEMS,
+  emotes: live ? live.EMOTES : [],
 }));
 
 route('GET', '/api/tasks', (req, res, body, ctx) => {
@@ -255,10 +261,52 @@ for (const action of ['request', 'accept', 'decline', 'cancel', 'remove', 'invit
   route('POST', `/api/friends/${action}`, (req, res, body, ctx) => {
     rateLimit('friends:' + ctx.user.username, 20, 10000);
     const out = action === 'invite' ? friends.invite(ctx.user, body.username, body.game) : friends[action](ctx.user, body.username);
+    const unlocked = achievements.check(ctx.user, {});
     db.save();
-    return { ...out, ...friends.list(ctx.user) };
+    return { ...out, ...friends.list(ctx.user), unlocked, balance: ctx.user.balance };
   }, { auth: true });
 }
+
+// Cosmetics shop.
+route('GET', '/api/shop', (req, res, body, ctx) => ({ shop: shop.view(ctx.user) }), { auth: true });
+route('POST', '/api/shop/buy', (req, res, body, ctx) => {
+  rateLimit('shop:' + ctx.user.username, 20, 10000);
+  const item = shop.buy(ctx.user, body.id);
+  const unlocked = achievements.check(ctx.user, {});
+  db.save();
+  return { item, unlocked, shop: shop.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+route('POST', '/api/shop/equip', (req, res, body, ctx) => {
+  rateLimit('shop:' + ctx.user.username, 20, 10000);
+  shop.equip(ctx.user, body.slot, body.id);
+  db.save();
+  return { shop: shop.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+
+// Public player profile.
+route('GET', '/api/player', (req, res, body, ctx, url) => {
+  const name = String(url.searchParams.get('u') || '');
+  const p = /^[A-Za-z0-9_]{3,16}$/.test(name) ? db.data.users[name.toLowerCase()] : null;
+  if (!p) throw new HttpError(404, 'No player with that username.');
+  friends.ensure(p);
+  const me = ctx.user;
+  const pk = p.username.toLowerCase();
+  const relation = me === p ? 'self'
+    : me.friends.includes(pk) ? 'friend'
+    : me.friendReqIn.includes(pk) ? 'incoming'
+    : me.friendReqOut.includes(pk) ? 'outgoing' : 'none';
+  const games = Object.entries(p.stats.perGame || {}).sort((a, b) => b[1].rounds - a[1].rounds);
+  return {
+    player: {
+      username: p.username, avatar: p.avatar, ...shop.look(p), level: p.level || 1, createdAt: p.createdAt,
+      online: live ? live.isOnline(pk) : false,
+      stats: { rounds: p.stats.rounds, wins: p.stats.wins, biggestWin: p.stats.biggestWin, bestMultiplier: p.stats.bestMultiplier, duelWins: p.stats.duelWins || 0, friends: p.friends.length },
+      favoriteGame: games.length ? games[0][0] : null,
+      achievements: Object.keys(p.achievements),
+      relation,
+    },
+  };
+}, { auth: true });
 
 // Live multiplayer event stream (Server-Sent Events).
 route('GET', '/api/live/stream', (req, res, body, ctx) => {
@@ -310,7 +358,7 @@ route('POST', '/api/logout', (req, res, body, ctx) => {
 route('GET', '/api/me', (req, res, body, ctx) => ({ user: publicUser(ctx.user) }), { auth: true });
 
 route('POST', '/api/profile', (req, res, body, ctx) => {
-  if (!AVATARS.includes(body.avatar)) throw new HttpError(400, 'Invalid avatar.');
+  if (!AVATARS.includes(body.avatar) && !shop.ownedAvatars(ctx.user).includes(body.avatar)) throw new HttpError(400, 'Invalid avatar.');
   ctx.user.avatar = body.avatar;
   db.save();
   return { user: publicUser(ctx.user) };
@@ -366,7 +414,7 @@ route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
     level: (u) => u.level || 1,
   }[type] || ((u) => u.balance);
   const rows = Object.values(db.data.users)
-    .map((u) => ({ username: u.username, avatar: u.avatar, value: pick(u) }))
+    .map((u) => ({ username: u.username, avatar: u.avatar, ...shop.look(u), value: pick(u) }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 25);
   const me = ctx.user.username;
@@ -426,7 +474,7 @@ const server = http.createServer(async (req, res) => {
     let r = routes[`${req.method} ${p}`];
     let gameParams = null, liveParams = null;
     const gm = p.match(/^\/api\/game\/([a-z]+)\/([a-z]+)$/);
-    const lm = p.match(/^\/api\/live\/(crash|roulette|duel)\/([a-z]+)$/);
+    const lm = p.match(/^\/api\/live\/(crash|roulette|duel|emote|blackjack|holdem)\/([a-z]+)$/);
     if (!r && gm && req.method === 'POST') { r = { auth: true }; gameParams = [gm[1], gm[2]]; }
     if (!r && lm && req.method === 'POST') { r = { auth: true }; liveParams = [lm[1], lm[2]]; }
     if (!r) throw new HttpError(404, 'Not found.');
