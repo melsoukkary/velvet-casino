@@ -1,5 +1,12 @@
 'use strict';
 const crypto = require('crypto');
+const { look } = require('./shop');
+const createTables = require('./tables');
+
+// Quick reactions players can send in live games (no free text, so nothing to moderate).
+const EMOTES = ['👏', '🔥', '😱', '😂', '🚀', '💀', '🍀', '🎉', 'GG', '😎'];
+const EMOTE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'liveholdem']);
+const EMOTE_COOLDOWN_MS = 1500;
 
 // ----------------------------------------------------------------------------
 // Live multiplayer: Server-Sent Events hub + Live Crash, Live Roulette and Coin Flip Duels.
@@ -21,7 +28,9 @@ function createLive({ db, engine, cfg }) {
   const clients = new Set(); // { res, key }
   const feed = []; // recent big wins
   const userOf = (key) => db.data.users[key];
-  const pub = (u) => ({ username: u.username, avatar: u.avatar, level: u.level || 1 });
+  const pub = (u) => ({ username: u.username, avatar: u.avatar, level: u.level || 1, ...look(u) });
+  const who = (b) => ({ username: b.username, avatar: b.avatar, level: b.level, frame: b.frame || null, color: b.color || null });
+  const lastEmote = new Map();
 
   // ------------------------------- SSE hub -----------------------------------
   function write(c, obj) { try { c.res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch { /* closed */ } }
@@ -49,7 +58,7 @@ function createLive({ db, engine, cfg }) {
     res.write('retry: 3000\n\n');
     const c = { res, key };
     clients.add(c);
-    write(c, { type: 'hello', online: onlineCount(), feed, crash: crashSnapshot(), roulette: roulSnapshot(), duels: duelSnapshot(key) });
+    write(c, { type: 'hello', online: onlineCount(), feed, crash: crashSnapshot(), roulette: roulSnapshot(), duels: duelSnapshot(key), blackjack: tables.bjSnapshot(), holdem: tables.heSnapshot(key) });
     presenceChanged();
     req.on('close', () => { clients.delete(c); presenceChanged(); });
   }
@@ -75,9 +84,17 @@ function createLive({ db, engine, cfg }) {
     }
   }
 
+  // ------------------------ Live Blackjack & Hold'em -------------------------
+  const tables = createTables({
+    engine, cfg, settle, userOf, pub,
+    save: () => db.save(),
+    hasClients: () => clients.size > 0,
+    pushEach: (fn) => { for (const c of clients) write(c, fn(c.key)); },
+  });
+
   // ------------------------------- Live Crash --------------------------------
   const crash = { phase: 'betting', round: 1, endsAt: Date.now() + CRASH_BET_MS, start: 0, cp: engine.crashPoint(), bets: new Map(), history: [] };
-  const crashBetsList = () => [...crash.bets.values()].map((b) => ({ username: b.username, avatar: b.avatar, level: b.level, bet: b.bet, cashedAt: b.cashedAt, payout: b.payout }));
+  const crashBetsList = () => [...crash.bets.values()].map((b) => ({ ...who(b), bet: b.bet, cashedAt: b.cashedAt, payout: b.payout }));
   function crashSnapshot() {
     const now = Date.now();
     return {
@@ -126,7 +143,7 @@ function createLive({ db, engine, cfg }) {
 
   // ------------------------------ Live Roulette ------------------------------
   const roul = { phase: 'betting', round: 1, endsAt: Date.now() + ROUL_BET_MS, number: null, bets: new Map(), history: [] };
-  const roulBetsList = () => [...roul.bets.values()].map((b) => ({ username: b.username, avatar: b.avatar, level: b.level, total: b.total, payout: b.payout, bets: b.bets }));
+  const roulBetsList = () => [...roul.bets.values()].map((b) => ({ ...who(b), total: b.total, payout: b.payout, bets: b.bets }));
   function roulSnapshot() {
     return {
       phase: roul.phase, round: roul.round, bets: roulBetsList(), history: roul.history,
@@ -172,7 +189,7 @@ function createLive({ db, engine, cfg }) {
   const duelSnapshot = (forKey) => ({
     open: db.data.duels
       .filter((d) => !d.to || d.creator === forKey || d.to === forKey)
-      .map((d) => ({ id: d.id, username: d.username, avatar: d.avatar, level: d.level, bet: d.bet, side: d.side, created: d.created, to: d.toName || null })),
+      .map((d) => ({ id: d.id, ...who(d), bet: d.bet, side: d.side, created: d.created, to: d.toName || null })),
     recent: recentDuels,
   });
   const recentDuels = [];
@@ -190,8 +207,8 @@ function createLive({ db, engine, cfg }) {
     if (joinerKey) settle(joinerKey, 'duel', d.bet, creatorWins ? 0 : d.bet * 1.96, `duel vs ${creatorName}: ${result}`, { duelWin: !creatorWins });
     const out = {
       id: d.id, result, bet: d.bet,
-      creator: { username: creatorName, avatar: d.avatar, side: d.side },
-      joiner: { username: joinerName, avatar: joiner ? joiner.avatar : '🏦', side: d.side === 'heads' ? 'tails' : 'heads' },
+      creator: { ...who(d), username: creatorName, side: d.side },
+      joiner: { ...(joiner ? pub(joiner) : { username: 'The House', avatar: '🏦', level: 0, frame: null, color: null }), username: joinerName, side: d.side === 'heads' ? 'tails' : 'heads' },
       winner: creatorWins ? creatorName : joinerName, t: Date.now(),
     };
     recentDuels.unshift(out);
@@ -269,6 +286,15 @@ function createLive({ db, engine, cfg }) {
       if (to) sendTo(to, { type: 'invite', game: 'duel', from: pub(u), duel: { id: d.id, bet, side } });
       return { ok: true, balance: u.balance, id: d.id };
     },
+    'emote/send'(u, key, b) {
+      const i = Number(b.i);
+      if (!Number.isInteger(i) || i < 0 || i >= EMOTES.length) throw err('Unknown reaction.');
+      if (!EMOTE_GAMES.has(b.game)) throw err('Unknown game.');
+      if (Date.now() - (lastEmote.get(key) || 0) < EMOTE_COOLDOWN_MS) throw err('Slow down a little!', 429);
+      lastEmote.set(key, Date.now());
+      broadcast({ type: 'emote', game: b.game, e: EMOTES[i], from: pub(u) });
+      return { ok: true };
+    },
     'duel/decline'(u, key, b) {
       const d = db.data.duels.find((x) => x.id === b.id && x.to === key);
       if (!d) throw err('Challenge not found.');
@@ -302,6 +328,7 @@ function createLive({ db, engine, cfg }) {
     },
   };
 
+  Object.assign(actions, tables.actions);
   function handle(user, key, action, body) {
     if (!Object.prototype.hasOwnProperty.call(actions, action)) throw err('Unknown action.', 404);
     return actions[action](user, key, body || {});
@@ -317,9 +344,12 @@ function createLive({ db, engine, cfg }) {
     }
     crash.bets.clear();
     roul.bets.clear();
+    tables.refundInFlight();
   }
 
-  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo };
+  setInterval(() => { const now = Date.now(); for (const [k, t] of lastEmote) if (now - t > 60000) lastEmote.delete(k); }, 60000).unref();
+
+  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, EMOTES };
 }
 
 module.exports = createLive;

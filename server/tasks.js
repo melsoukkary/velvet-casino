@@ -11,9 +11,11 @@ const pick = (arr) => arr[crypto.randomInt(arr.length)];
 const GAME_NAMES = {
   slots: 'Slots', blackjack: 'Blackjack', roulette: 'Roulette', crash: 'Crash', mines: 'Mines', plinko: 'Plinko',
   poker: 'Poker', baccarat: 'Baccarat', dice: 'Dice', coinflip: 'Coin Flip', keno: 'Keno', hilo: 'Hi-Lo',
-  limbo: 'Limbo', wheel: 'Lucky Wheel', tower: 'Tower', livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
+  limbo: 'Limbo', wheel: 'Lucky Wheel', tower: 'Tower', chicken: 'Chicken Dash', pump: 'Balloon Pump', scratch: 'Scratch Cards',
+  dragontiger: 'Dragon Tiger', livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
+  liveblackjack: 'Live Blackjack', liveholdem: "Live Hold'em",
 };
-const LIVE_GAMES = new Set(['livecrash', 'liveroulette', 'duel']);
+const LIVE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'liveholdem']);
 
 // ------------------------------- Levels --------------------------------------
 const xpToNext = (level) => 100 + 60 * (level - 1);

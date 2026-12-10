@@ -20,6 +20,8 @@ const DEFS = [
   { id: 'duelist', icon: '⚔️', name: 'Duelist', desc: 'Win 5 Coin Flip Duels.', reward: 1000 },
   { id: 'level_10', icon: '⭐', name: 'Rising Star', desc: 'Reach level 10.', reward: 2000 },
   { id: 'tasker', icon: '✅', name: 'Taskmaster', desc: 'Claim 10 daily or weekly tasks.', reward: 1000 },
+  { id: 'social', icon: '🤝', name: 'Social Butterfly', desc: 'Make your first friend.', reward: 500 },
+  { id: 'stylish', icon: '🛍️', name: 'Stylish', desc: 'Own 3 items from the shop.', reward: 1000 },
 ];
 const BY_ID = Object.fromEntries(DEFS.map((d) => [d.id, d]));
 
@@ -52,6 +54,8 @@ function check(user, ev = {}) {
   if ((user.stats.duelWins || 0) >= 5) grant('duelist');
   if ((user.level || 1) >= 10) grant('level_10');
   if ((user.stats.tasksDone || 0) >= 10) grant('tasker');
+  if ((user.friends || []).length >= 1) grant('social');
+  if (((user.cosmetics && user.cosmetics.owned) || []).length >= 3) grant('stylish');
   // Checked last so achievement rewards count toward it.
   if (user.balance >= 50000) grant('whale');
 

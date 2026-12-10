@@ -147,6 +147,31 @@ function minesMult(gems, mines) {
   return gems === 0 ? 1 : round2(m);
 }
 
+// ------------------------------- Chicken Dash --------------------------------
+// Cross lanes one at a time. Each lane has a fixed chance of a car. Multiplier = 0.99 / P(survive).
+const CHICKEN = {
+  easy: { lanes: 24, hit: 0.04 },
+  medium: { lanes: 20, hit: 0.12 },
+  hard: { lanes: 16, hit: 0.2 },
+  daredevil: { lanes: 12, hit: 0.35 },
+};
+const chickenMult = (lane, mode) => (lane ? round2(0.99 / Math.pow(1 - CHICKEN[mode].hit, lane)) : 1);
+
+// ------------------------------- Balloon Pump --------------------------------
+// 25 "air slots", some of them pop the balloon. Same maths as Mines, revealed in order.
+const PUMP = { low: 1, medium: 3, high: 5, extreme: 10 };
+
+// ------------------------------- Scratch cards -------------------------------
+// Prize decided first, then a 3x3 card is built that shows it. RTP 96%.
+const SCRATCH_PRIZES = [
+  { sym: '💎', mult: 100, p: 0.002 },
+  { sym: '7️⃣', mult: 20, p: 0.01 },
+  { sym: '🍒', mult: 5, p: 0.05 },
+  { sym: '🍋', mult: 2, p: 0.1 },
+  { sym: '⭐', mult: 1, p: 0.11 },
+];
+const SCRATCH_SYMS = SCRATCH_PRIZES.map((x) => x.sym);
+
 // -------------------------------- Blackjack ----------------------------------
 function bjTotal(cards) {
   let t = 0, aces = 0;
@@ -188,6 +213,44 @@ function pokerEval(hand) {
   else if (groups[0].n === 2 && [1, 11, 12, 13].includes(groups[0].r)) name = 'Jacks or Better';
   const mult = name ? POKER_PAYS.find((p) => p[0] === name)[1] : 0;
   return { name, mult };
+}
+
+// ------------------------- Hold'em hand ranking (7 cards) --------------------
+// Score = [category, tiebreakers...] compared left to right. Aces high (14), A-2-3-4-5 is a 5-high straight.
+const HOLDEM_NAMES = ['High Card', 'Pair', 'Two Pair', 'Three of a Kind', 'Straight', 'Flush', 'Full House', 'Four of a Kind', 'Straight Flush', 'Royal Flush'];
+function rank5(cards) {
+  const v = cards.map((c) => (c.r === 1 ? 14 : c.r)).sort((a, b) => b - a);
+  const flush = cards.every((c) => c.s === cards[0].s);
+  const uniq = [...new Set(v)];
+  let straightHigh = 0;
+  if (uniq.length === 5) {
+    if (v[0] - v[4] === 4) straightHigh = v[0];
+    else if (v.join() === '14,5,4,3,2') straightHigh = 5;
+  }
+  const counts = {};
+  for (const x of v) counts[x] = (counts[x] || 0) + 1;
+  const groups = Object.entries(counts).map(([r, n]) => [n, Number(r)]).sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+  const byGroup = groups.map((g) => g[1]);
+  if (straightHigh && flush) return [straightHigh === 14 ? 9 : 8, straightHigh];
+  if (groups[0][0] === 4) return [7, ...byGroup];
+  if (groups[0][0] === 3 && groups[1][0] === 2) return [6, ...byGroup];
+  if (flush) return [5, ...v];
+  if (straightHigh) return [4, straightHigh];
+  if (groups[0][0] === 3) return [3, ...byGroup];
+  if (groups[0][0] === 2 && groups[1][0] === 2) return [2, ...byGroup];
+  if (groups[0][0] === 2) return [1, ...byGroup];
+  return [0, ...v];
+}
+const cmpScore = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; };
+function bestHand(cards) {
+  let best = null, bestCards = null;
+  const n = cards.length;
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+    const five = cards.filter((_, i) => i !== a && i !== b);
+    if (n === 7) { const s = rank5(five); if (!best || cmpScore(s, best) > 0) { best = s; bestCards = five; } }
+  }
+  if (n === 5) { best = rank5(cards); bestCards = cards; }
+  return { score: best, name: HOLDEM_NAMES[best[0]], cards: bestCards };
 }
 
 // =============================================================================
@@ -404,6 +467,111 @@ function createEngine(cfg, achievements, hooks = {}) {
       return towerCashout(u, s);
     },
     state(u) { return u.active.tower ? towerView(u.active.tower) : { state: 'idle' }; },
+  };
+
+  // ------------------------------ Chicken Dash -------------------------------
+  const chickenView = (s) => ({ state: 'playing', bet: s.bet, mode: s.mode, lane: s.lane, mult: chickenMult(s.lane, s.mode), next: chickenMult(s.lane + 1, s.mode) });
+  function chickenCashout(u, s) {
+    delete u.active.chicken;
+    return { state: 'cashed', lane: s.lane, ...finish(u, 'chicken', s.bet, s.bet * chickenMult(s.lane, s.mode), `${s.mode}, crossed ${s.lane} lanes`) };
+  }
+  H.chicken = {
+    start(u, b) {
+      if (u.active.chicken) throw new GameError('Finish your current run first.');
+      const mode = CHICKEN[b.mode] ? b.mode : 'medium';
+      const bet = takeBet(u, b.bet);
+      u.active.chicken = { bet, mode, lane: 0 };
+      return chickenView(u.active.chicken);
+    },
+    step(u) {
+      const s = u.active.chicken;
+      if (!s) throw new GameError('Start a run first.');
+      if (rInt(10000) < CHICKEN[s.mode].hit * 10000) {
+        delete u.active.chicken;
+        return { state: 'hit', lane: s.lane + 1, ...finish(u, 'chicken', s.bet, 0, `${s.mode}, hit in lane ${s.lane + 1}`) };
+      }
+      s.lane++;
+      if (s.lane === CHICKEN[s.mode].lanes) return chickenCashout(u, s);
+      return chickenView(s);
+    },
+    cashout(u) {
+      const s = u.active.chicken;
+      if (!s) throw new GameError('No run in progress.');
+      if (!s.lane) throw new GameError('Cross at least one lane first.');
+      return chickenCashout(u, s);
+    },
+    state(u) { return u.active.chicken ? chickenView(u.active.chicken) : { state: 'idle' }; },
+  };
+
+  // ------------------------------- Balloon Pump ------------------------------
+  const pumpView = (s) => ({ state: 'playing', bet: s.bet, risk: s.risk, pumps: s.pumps, max: 25 - PUMP[s.risk], mult: minesMult(s.pumps, PUMP[s.risk]), next: minesMult(s.pumps + 1, PUMP[s.risk]) });
+  function pumpCashout(u, s) {
+    delete u.active.pump;
+    return { state: 'cashed', pumps: s.pumps, ...finish(u, 'pump', s.bet, s.bet * minesMult(s.pumps, PUMP[s.risk]), `${s.risk}, ${s.pumps} pumps`) };
+  }
+  H.pump = {
+    start(u, b) {
+      if (u.active.pump) throw new GameError('Finish your current balloon first.');
+      const risk = PUMP[b.risk] ? b.risk : 'medium';
+      const bet = takeBet(u, b.bet);
+      const slots = shuffle([...Array(25).keys()].map((i) => i < PUMP[risk]));
+      u.active.pump = { bet, risk, slots, pumps: 0 };
+      return pumpView(u.active.pump);
+    },
+    pump(u) {
+      const s = u.active.pump;
+      if (!s) throw new GameError('Start a balloon first.');
+      if (s.slots[s.pumps]) {
+        delete u.active.pump;
+        return { state: 'popped', pumps: s.pumps + 1, ...finish(u, 'pump', s.bet, 0, `${s.risk}, popped on pump ${s.pumps + 1}`) };
+      }
+      s.pumps++;
+      if (s.pumps === 25 - PUMP[s.risk]) return pumpCashout(u, s);
+      return pumpView(s);
+    },
+    cashout(u) {
+      const s = u.active.pump;
+      if (!s) throw new GameError('No balloon in progress.');
+      if (!s.pumps) throw new GameError('Pump at least once first.');
+      return pumpCashout(u, s);
+    },
+    state(u) { return u.active.pump ? pumpView(u.active.pump) : { state: 'idle' }; },
+  };
+
+  // ------------------------------- Scratch card ------------------------------
+  H.scratch = {
+    buy(u, b) {
+      const bet = takeBet(u, b.bet);
+      let x = rFloat();
+      let prize = null;
+      for (const p of SCRATCH_PRIZES) { if (x < p.p) { prize = p; break; } x -= p.p; }
+      // Build 9 cells: the prize symbol exactly 3 times (if any), every other symbol at most twice.
+      const cells = [];
+      if (prize) cells.push(prize.sym, prize.sym, prize.sym);
+      const others = shuffle(SCRATCH_SYMS.filter((s) => !prize || s !== prize.sym).flatMap((s) => [s, s]));
+      while (cells.length < 9) cells.push(others.pop());
+      shuffle(cells);
+      return { cells, prize: prize ? { sym: prize.sym, mult: prize.mult } : null, ...finish(u, 'scratch', bet, prize ? bet * prize.mult : 0, prize ? `3× ${prize.sym} (${prize.mult}x)` : 'No match') };
+    },
+  };
+
+  // ------------------------------- Dragon Tiger ------------------------------
+  // One card each (infinite deck), highest wins. Dragon/Tiger pay 1:1 (half back on a tie). Tie pays 11:1.
+  H.dragontiger = {
+    deal(u, b) {
+      const bets = { dragon: int(b.dragon || 0), tiger: int(b.tiger || 0), tie: int(b.tie || 0) };
+      if (Object.values(bets).some((v) => !Number.isFinite(v))) throw new GameError('Invalid bet amount.');
+      const total = bets.dragon + bets.tiger + bets.tie;
+      if (!total) throw new GameError('Place a bet on Dragon, Tiger or Tie.');
+      const bet = takeBet(u, total);
+      const D = { r: rInt(13) + 1, s: rInt(4) };
+      const T = { r: rInt(13) + 1, s: rInt(4) };
+      const winner = D.r > T.r ? 'dragon' : T.r > D.r ? 'tiger' : 'tie';
+      let payout = 0;
+      if (winner === 'tie') payout = bets.tie * 12 + (bets.dragon + bets.tiger) / 2;
+      else payout = bets[winner] * 2;
+      return { dragon: D, tiger: T, winner, ...finish(u, 'dragontiger', bet, payout, `D ${D.r} – T ${T.r}: ${winner}`) };
+    },
   };
 
   // --------------------------------- Slots -----------------------------------
@@ -692,15 +860,19 @@ function createEngine(cfg, achievements, hooks = {}) {
     keno: KENO,
     wheel: WHEEL,
     tower: { levels: TOWER_LEVELS, modes: TOWER },
+    chicken: CHICKEN,
+    pump: PUMP,
+    scratch: SCRATCH_PRIZES.map(({ sym, mult }) => ({ sym, mult })),
   };
 
   return {
     handle, info, GameError, takeBet, finish,
     // shared helpers for live multiplayer games
     rInt, crashPoint, crashMultAt, crashTimeFor, rouletteValidate, rouletteEval, rouletteColor,
+    newDeck, bjTotal, bestHand, cmpScore,
   };
 }
 
 module.exports = createEngine;
 module.exports.GameError = GameError;
-module.exports._test = { pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL };
+module.exports._test = { pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck };
