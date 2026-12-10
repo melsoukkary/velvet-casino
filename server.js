@@ -12,10 +12,23 @@ const CONFIG = require('./server/config');
 const Store = require('./server/store');
 const achievements = require('./server/achievements');
 const createEngine = require('./server/games');
+const tasks = require('./server/tasks');
+const createLive = require('./server/live');
+const createFriends = require('./server/friends');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
-const engine = createEngine(CONFIG, achievements);
+let live = null; // created after the database loads
+const engine = createEngine(CONFIG, achievements, {
+  // Runs after every finished round, solo or live.
+  onFinish(user, ev) {
+    if (ev.duelWin) user.stats.duelWins = (user.stats.duelWins || 0) + 1;
+    const extra = tasks.track(user, ev);
+    if (live) live.onRound(user, ev);
+    return extra;
+  },
+});
+const friends = createFriends({ db, getLive: () => live });
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -152,7 +165,24 @@ function newUser(username, pass) {
     daily: { last: null, streak: 0 },
     lastRefill: 0,
     active: {},
+    xp: 0,
+    level: 1,
+    tasks: null,
+    friends: [],
+    friendReqIn: [],
+    friendReqOut: [],
   };
+}
+
+// Bring accounts created by older versions up to date.
+function migrateUser(u) {
+  if (u.xp === undefined) u.xp = 0;
+  if (u.level === undefined) u.level = 1;
+  if (u.tasks === undefined) u.tasks = null;
+  u.active = u.active || {};
+  friends.ensure(u);
+  for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
+  return u;
 }
 
 function dailyInfo(u) {
@@ -179,6 +209,11 @@ function publicUser(u) {
     daily: dailyInfo(u),
     refill: refillInfo(u),
     active: Object.keys(u.active || {}),
+    level: u.level,
+    xp: u.xp,
+    xpToNext: tasks.xpToNext(u.level),
+    tasksClaimable: tasks.claimable(u),
+    friendRequests: friends.pendingCount(u),
   };
 }
 
@@ -196,7 +231,39 @@ route('GET', '/api/config', () => ({
   avatars: AVATARS,
   achievements: achievements.DEFS,
   games: engine.info,
+  gameNames: tasks.GAME_NAMES,
 }));
+
+route('GET', '/api/tasks', (req, res, body, ctx) => {
+  const v = tasks.view(ctx.user);
+  db.save();
+  return v;
+}, { auth: true });
+
+route('POST', '/api/tasks/claim', (req, res, body, ctx) => {
+  const scope = body.scope === 'weekly' ? 'weekly' : 'daily';
+  const index = body.index === 'bonus' ? 'bonus' : Number(body.index);
+  const reward = tasks.claim(ctx.user, scope, index);
+  const unlocked = achievements.check(ctx.user, {});
+  db.save();
+  return { reward, unlocked, tasks: tasks.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+
+// Friends: list, requests, invites.
+route('GET', '/api/friends', (req, res, body, ctx) => friends.list(ctx.user), { auth: true });
+for (const action of ['request', 'accept', 'decline', 'cancel', 'remove', 'invite']) {
+  route('POST', `/api/friends/${action}`, (req, res, body, ctx) => {
+    rateLimit('friends:' + ctx.user.username, 20, 10000);
+    const out = action === 'invite' ? friends.invite(ctx.user, body.username, body.game) : friends[action](ctx.user, body.username);
+    db.save();
+    return { ...out, ...friends.list(ctx.user) };
+  }, { auth: true });
+}
+
+// Live multiplayer event stream (Server-Sent Events).
+route('GET', '/api/live/stream', (req, res, body, ctx) => {
+  live.addClient(req, res, ctx.user.username.toLowerCase());
+}, { auth: true, raw: true });
 
 route('POST', '/api/register', async (req, res, body) => {
   rateLimit('reg:' + clientIp(req), 10, 60 * 60 * 1000);
@@ -296,6 +363,7 @@ route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
     biggestWin: (u) => u.stats.biggestWin,
     wagered: (u) => u.stats.wagered,
     achievements: (u) => Object.keys(u.achievements).length,
+    level: (u) => u.level || 1,
   }[type] || ((u) => u.balance);
   const rows = Object.values(db.data.users)
     .map((u) => ({ username: u.username, avatar: u.avatar, value: pick(u) }))
@@ -313,6 +381,12 @@ async function gameRoute(req, res, body, ctx, game, action) {
   const result = engine.handle(ctx.user, game, action, body);
   db.save();
   return result;
+}
+
+// Live multiplayer actions: POST /api/live/<crash|roulette|duel>/<action>
+function liveRoute(req, res, body, ctx, area, action) {
+  rateLimit('live:' + ctx.user.username, 30, 5000);
+  return live.handle(ctx.user, ctx.user.username.toLowerCase(), `${area}/${action}`, body);
 }
 
 // ------------------------------ Static files ---------------------------------
@@ -350,9 +424,11 @@ const server = http.createServer(async (req, res) => {
   try {
     rateLimit('ip:' + clientIp(req), 600, 60 * 1000);
     let r = routes[`${req.method} ${p}`];
-    let gameParams = null;
+    let gameParams = null, liveParams = null;
     const gm = p.match(/^\/api\/game\/([a-z]+)\/([a-z]+)$/);
+    const lm = p.match(/^\/api\/live\/(crash|roulette|duel)\/([a-z]+)$/);
     if (!r && gm && req.method === 'POST') { r = { auth: true }; gameParams = [gm[1], gm[2]]; }
+    if (!r && lm && req.method === 'POST') { r = { auth: true }; liveParams = [lm[1], lm[2]]; }
     if (!r) throw new HttpError(404, 'Not found.');
 
     let body = {};
@@ -365,7 +441,10 @@ const server = http.createServer(async (req, res) => {
     }
     const ctx = currentUser(req) || {};
     if (r.auth && !ctx.user) throw new HttpError(401, 'Please log in.');
-    const out = gameParams ? await gameRoute(req, res, body, ctx, ...gameParams) : await r.fn(req, res, body, ctx, url);
+    if (r.raw) return r.fn(req, res, body, ctx, url); // handler writes its own response (event stream)
+    const out = gameParams ? await gameRoute(req, res, body, ctx, ...gameParams)
+      : liveParams ? liveRoute(req, res, body, ctx, ...liveParams)
+        : await r.fn(req, res, body, ctx, url);
     sendJson(res, 200, out);
   } catch (err) {
     const status = err.status || 500;
@@ -375,13 +454,19 @@ const server = http.createServer(async (req, res) => {
 });
 
 async function shutdown() {
-  try { await db.flush(); } catch (e) { console.error('Failed to save data:', e); }
+  try {
+    if (live) live.refundInFlight(); // live rounds that haven't finished get their bets back
+    db.dirty = true;
+    await db.flush();
+  } catch (e) { console.error('Failed to save data:', e); }
   process.exit(0);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 db.init().then(() => {
+  Object.values(db.data.users).forEach(migrateUser);
+  live = createLive({ db, engine, cfg: CONFIG });
   server.listen(CONFIG.port, CONFIG.host, () => {
     console.log(`🎰 Velvet Casino Arcade running at http://localhost:${CONFIG.port}`);
     console.log(`   Data stored in: ${db.mode}`);

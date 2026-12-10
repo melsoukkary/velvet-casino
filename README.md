@@ -3,8 +3,11 @@
 A free, browser-based casino-style arcade played **only** with a fictional currency, **Velvet Bucks (VB)**.
 No real money, no purchases, no withdrawals, no prizes, and no payment processors of any kind.
 
-- **10 games:** Slots, Blackjack, Roulette (European), Crash, Mines, Plinko, Poker (Jacks or Better video poker), Baccarat, Dice, Coin Flip
-- **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards, game history, per-game statistics, 15 achievements with VB rewards, synthesized sound effects and animations
+- **15 solo games:** Slots, Blackjack, Roulette (European), Crash, Mines, Plinko, Poker (Jacks or Better video poker), Baccarat, Keno, Hi-Lo, Tower, Limbo, Lucky Wheel, Dice, Coin Flip
+- **Live multiplayer (3 games):** Live Crash (everyone rides the same rocket), Live Roulette (a shared table on a timer) and Coin Flip Duels (player vs player, or play the house). The lobby shows who's online and a live big-wins feed. Uses Server-Sent Events, so there are still no dependencies.
+- **Friends:** add players by username, accept or decline requests, see who's online, challenge a friend to a private coin flip duel, or invite them to Live Crash / Live Roulette (they get a pop-up to join)
+- **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks with progress bars, claimable rewards and a bonus for finishing a full set, all on the Rewards page
+- **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards (balance, wins, level and more), game history, per-game statistics, 19 achievements with VB rewards, synthesized sound effects and animations
 - **Responsible design:** fictional-currency notices on every page, 13+ age check at sign-up (birth year is checked, never stored), a required "this is fictional" confirmation, optional break reminders showing play time and session result, no purchase flow anywhere
 - **Zero dependencies:** plain Node.js (18+) server plus vanilla HTML/CSS/JS. No `npm install` and no build step. The whole thing is about 150 KB.
 
@@ -131,6 +134,16 @@ Use `pm2` or a systemd service to keep it running and restart on reboot.
 | Baccarat | Standard third-card rules. Player 1:1, Banker 0.95:1, Tie 8:1 | ≈ 98.9% (banker) |
 | Dice | Roll 0–99.99 over/under a target. Multiplier = 99 / win chance | 99% |
 | Coin Flip | 50/50, pays 1.96x | 98% |
+| Keno | Pick 1–10 of 40 numbers, 10 are drawn. Paytable depends on picks and hits | ≈ 97% |
+| Hi-Lo | Guess whether the next card is higher/lower (or the same). Each step pays 0.99 / chance; skip or cash out any time | 99% |
+| Tower | 8 floors. Easy: 4 tiles, 1 trap; Medium: 3 tiles, 1 trap; Hard: 2 tiles, 1 trap. Multiplier = 0.99 × fair odds | 99% |
+| Limbo | Pick a target multiplier; win if the result reaches it. Win chance = 0.99 / target | 99% |
+| Lucky Wheel | 30 segments, low/medium/high risk layouts (up to 29.4x) | 96% / 98.3% / 98% |
+| Live Crash | Same rules as Crash, shared round: 8 s betting window, everyone sees the same rocket | 99% |
+| Live Roulette | Same rules as Roulette, shared table: 15 s to place chips, then one spin for everyone | 97.3% |
+| Coin Flip Duels | Create a duel (pick a side) or join one. Winner gets 1.96× their bet. You can play the house or cancel for a full refund | 98% |
+
+**XP & tasks:** every settled round gives 10–100 XP (more for bigger bets). Level *n* needs `100 + 60×(n−1)` XP and pays `250×n` VB (max 5,000). Daily tasks reset at midnight UTC, weekly tasks on Monday UTC. Finishing all 3 pays a bonus: 1,000 VB daily and 5,000 VB weekly.
 
 ## Project structure
 
@@ -139,12 +152,17 @@ server.js              HTTP server, auth, sessions, API routes, static files
 server/config.js       All settings
 server/games.js        Game engine: every outcome is decided here
 server/achievements.js Achievement definitions + unlock checks
-server/store.js        Atomic JSON-file storage
+server/tasks.js        XP, levels, daily/weekly tasks
+server/live.js         Live multiplayer: SSE hub, Live Crash, Live Roulette, Duels
+server/friends.js      Friends list, requests, game invites
+server/store.js        Atomic JSON-file or Upstash Redis storage
 public/index.html      App shell
 public/css/style.css   Theme (dark, purple and gold), animations, responsive layout
 public/js/app.js       Router, auth screens, lobby, leaderboard, profile, safeguards
 public/js/ui.js        Shared UI helpers (bet control, cards, toasts, modals, confetti)
 public/js/sound.js     Web Audio sound effects (no audio files)
+public/js/live.js      Shared live connection (EventSource) and live state
+public/js/rewards.js   Rewards page (level, tasks, claims)
 public/js/games/*.js   One file per game (rendering and animation)
 test/run-tests.js      Tests
 ```
