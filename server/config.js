@@ -20,9 +20,18 @@ module.exports = {
   dailyStreakMax: 7,
 
   // "Out of chips" refill so nobody gets stuck at zero.
-  refillAmount: 1000,
-  refillThreshold: 100,
-  refillCooldownMs: 60 * 60 * 1000,
+  refillAmount: 2500,
+  refillThreshold: 500,
+  refillCooldownMs: 15 * 60 * 1000,
+
+  // Free Bonus Wheel spin (anyone, any balance).
+  bonusWheelCooldownMs: 3 * 60 * 60 * 1000,
+
+  // Gifting VB to other players (play money only, never exchangeable for anything real).
+  giftMin: 10,
+  giftMaxPerDay: 25000, // total a player can send per UTC day
+  giftReceiveMaxPerDay: 50000, // total a player can receive per UTC day
+  giftMinLevel: 2, // stops brand-new throwaway accounts from feeding a main account
 
   minAge: 13,
   sessionDays: 30,

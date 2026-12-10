@@ -2,10 +2,13 @@
 const crypto = require('crypto');
 const { look } = require('./shop');
 const createTables = require('./tables');
+const createPoker = require('./poker');
+const createHorses = require('./horses');
+const createSports = require('./sports');
 
 // Quick reactions players can send in live games (no free text, so nothing to moderate).
 const EMOTES = ['👏', '🔥', '😱', '😂', '🚀', '💀', '🍀', '🎉', 'GG', '😎'];
-const EMOTE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'liveholdem']);
+const EMOTE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'pokerroom', 'horses', 'sports']);
 const EMOTE_COOLDOWN_MS = 1500;
 
 // ----------------------------------------------------------------------------
@@ -58,7 +61,8 @@ function createLive({ db, engine, cfg }) {
     res.write('retry: 3000\n\n');
     const c = { res, key };
     clients.add(c);
-    write(c, { type: 'hello', online: onlineCount(), feed, crash: crashSnapshot(), roulette: roulSnapshot(), duels: duelSnapshot(key), blackjack: tables.bjSnapshot(), holdem: tables.heSnapshot(key) });
+    write(c, { type: 'hello', online: onlineCount(), feed, crash: crashSnapshot(), roulette: roulSnapshot(), duels: duelSnapshot(key), blackjack: tables.bjSnapshot(),
+      pokerLobby: poker.lobbyFor(key), horses: horses.snapshot() });
     presenceChanged();
     req.on('close', () => { clients.delete(c); presenceChanged(); });
   }
@@ -91,6 +95,15 @@ function createLive({ db, engine, cfg }) {
     hasClients: () => clients.size > 0,
     pushEach: (fn) => { for (const c of clients) write(c, fn(c.key)); },
   });
+  const shared = { engine, cfg, settle, userOf, pub, save: () => db.save(), broadcast };
+  const poker = createPoker({
+    ...shared, sendTo, isOnline, notify: sendTo,
+    clientsKeys: () => new Set([...clients].map((c) => c.key)),
+  });
+  const recovered = poker.recover(db.data.users);
+  if (recovered) { console.log(`Returned poker chips to ${recovered} player(s) after a restart.`); db.save(); }
+  const horses = createHorses(shared);
+  const sports = createSports({ ...shared, db, sendTo, manual: !!process.env.NO_SPORTS_FEED });
 
   // ------------------------------- Live Crash --------------------------------
   const crash = { phase: 'betting', round: 1, endsAt: Date.now() + CRASH_BET_MS, start: 0, cp: engine.crashPoint(), bets: new Map(), history: [] };
@@ -328,7 +341,7 @@ function createLive({ db, engine, cfg }) {
     },
   };
 
-  Object.assign(actions, tables.actions);
+  Object.assign(actions, tables.actions, poker.actions, horses.actions, sports.actions);
   function handle(user, key, action, body) {
     if (!Object.prototype.hasOwnProperty.call(actions, action)) throw err('Unknown action.', 404);
     return actions[action](user, key, body || {});
@@ -345,11 +358,14 @@ function createLive({ db, engine, cfg }) {
     crash.bets.clear();
     roul.bets.clear();
     tables.refundInFlight();
+    poker.refundInFlight();
+    horses.refundInFlight();
+    sports.refundInFlight();
   }
 
   setInterval(() => { const now = Date.now(); for (const [k, t] of lastEmote) if (now - t > 60000) lastEmote.delete(k); }, 60000).unref();
 
-  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, EMOTES };
+  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, EMOTES, sports, poker, horses };
 }
 
 module.exports = createLive;

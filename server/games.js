@@ -242,14 +242,21 @@ function rank5(cards) {
   return [0, ...v];
 }
 const cmpScore = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; };
+// Best 5-card hand from 5–7 cards. With fewer than 5 cards (e.g. pre-flop) it only
+// reports a pair or high card, which is all that's possible.
 function bestHand(cards) {
-  let best = null, bestCards = null;
   const n = cards.length;
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-    const five = cards.filter((_, i) => i !== a && i !== b);
-    if (n === 7) { const s = rank5(five); if (!best || cmpScore(s, best) > 0) { best = s; bestCards = five; } }
+  if (n < 5) {
+    const ranks = cards.map((c) => (c.r === 1 ? 14 : c.r)).sort((a, b) => b - a);
+    const pair = ranks.find((r, i) => ranks.indexOf(r) !== i);
+    return pair ? { score: [1, pair], name: 'Pair', cards } : { score: [0, ...ranks], name: 'High Card', cards };
   }
-  if (n === 5) { best = rank5(cards); bestCards = cards; }
+  let best = null, bestCards = null;
+  const skip = n - 5; // how many cards to leave out (0, 1 or 2)
+  const consider = (five) => { const s = rank5(five); if (!best || cmpScore(s, best) > 0) { best = s; bestCards = five; } };
+  if (skip === 0) consider(cards);
+  else if (skip === 1) for (let a = 0; a < n; a++) consider(cards.filter((_, i) => i !== a));
+  else for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) consider(cards.filter((_, i) => i !== a && i !== b));
   return { score: best, name: HOLDEM_NAMES[best[0]], cards: bestCards };
 }
 
@@ -274,7 +281,8 @@ function createEngine(cfg, achievements, hooks = {}) {
   function finish(user, game, bet, payout, details, ev = {}) {
     // Epsilon guards float error, e.g. 100 * 1.13 = 112.99999999999999.
     payout = Math.max(0, Math.floor(payout + 1e-7));
-    user.balance += payout;
+    // Player-vs-player poker keeps winnings at the table (chips), so it only records the round.
+    if (!ev.noCredit) user.balance += payout;
     const s = user.stats;
     const profit = payout - bet;
     const mult = bet > 0 ? payout / bet : 0;
@@ -868,7 +876,7 @@ function createEngine(cfg, achievements, hooks = {}) {
   return {
     handle, info, GameError, takeBet, finish,
     // shared helpers for live multiplayer games
-    rInt, crashPoint, crashMultAt, crashTimeFor, rouletteValidate, rouletteEval, rouletteColor,
+    rInt, rFloat, crashPoint, crashMultAt, crashTimeFor, rouletteValidate, rouletteEval, rouletteColor,
     newDeck, bjTotal, bestHand, cmpScore,
   };
 }

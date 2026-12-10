@@ -9,7 +9,7 @@
 const MAX_FRIENDS = 100;
 const MAX_PENDING = 50;
 const INVITE_COOLDOWN_MS = 20000;
-const INVITE_GAMES = new Set(['livecrash', 'liveroulette', 'liveblackjack', 'liveholdem']);
+const INVITE_GAMES = new Set(['livecrash', 'liveroulette', 'liveblackjack', 'horses']);
 
 function err(msg, status = 400) { return Object.assign(new Error(msg), { status, expose: true }); }
 

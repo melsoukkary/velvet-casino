@@ -22,6 +22,10 @@ const DEFS = [
   { id: 'tasker', icon: '✅', name: 'Taskmaster', desc: 'Claim 10 daily or weekly tasks.', reward: 1000 },
   { id: 'social', icon: '🤝', name: 'Social Butterfly', desc: 'Make your first friend.', reward: 500 },
   { id: 'stylish', icon: '🛍️', name: 'Stylish', desc: 'Own 3 items from the shop.', reward: 1000 },
+  { id: 'generous', icon: '🎁', name: 'Generous', desc: 'Send VB to another player.', reward: 250 },
+  { id: 'card_shark', icon: '♠️', name: 'Card Shark', desc: 'Win a pot against other players in the Poker Room.', reward: 1000 },
+  { id: 'photo_finish', icon: '🏇', name: 'Photo Finish', desc: 'Win a bet on a horse race.', reward: 500 },
+  { id: 'pundit', icon: '⚽', name: 'Pundit', desc: 'Win a sports bet.', reward: 500 },
 ];
 const BY_ID = Object.fromEntries(DEFS.map((d) => [d.id, d]));
 
@@ -56,6 +60,10 @@ function check(user, ev = {}) {
   if ((user.stats.tasksDone || 0) >= 10) grant('tasker');
   if ((user.friends || []).length >= 1) grant('social');
   if (((user.cosmetics && user.cosmetics.owned) || []).length >= 3) grant('stylish');
+  if ((user.stats.giftsSent || 0) > 0) grant('generous');
+  if (ev.game === 'pokerroom' && ev.payout > ev.bet) grant('card_shark');
+  if (ev.game === 'horses' && ev.payout > ev.bet) grant('photo_finish');
+  if (ev.game === 'sports' && ev.payout > ev.bet) grant('pundit');
   // Checked last so achievement rewards count toward it.
   if (user.balance >= 50000) grant('whale');
 
