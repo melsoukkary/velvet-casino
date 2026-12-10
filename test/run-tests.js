@@ -147,7 +147,7 @@ function rtp(game, action, body, n) {
       { kind: 'bigwin', threshold: 50, target: 1, progress: 0, reward: 300, claimed: false, done: false, text: '' },
     ];
     let done = [];
-    for (let i = 0; i < 3; i++) done = done.concat(tasks.track(u, { game: 'dice', bet: 10, payout: i === 2 ? 100 : 0, mult: 10 }).tasksCompleted);
+    for (let i = 0; i < 3; i++) done = done.concat(tasks.track(u, { game: 'dice', bet: 10, payout: i === 2 ? 100 : 0, mult: 10 }).tasksCompleted.filter((x) => !x.quick));
     assert.strictEqual(done.length, 3);
     assert.throws(() => tasks.claim(u, 'daily', 'bonus'));
     for (let i = 0; i < 3; i++) tasks.claim(u, 'daily', i);
@@ -218,7 +218,7 @@ function rtp(game, action, body, n) {
     assert.ok(dr > 0.94 && dr < 0.985, 'dragon ' + dr);
     assert.throws(() => engine.handle(fakeUser(), 'dragontiger', 'deal', {}));
   });
-  await test('live blackjack & hold\'em tables: flow, privacy, money conservation', () => {
+  await test('live blackjack table: flow, privacy, money conservation', () => {
     const createTables = require('../server/tables');
     const users = {};
     const pushes = [];
@@ -231,25 +231,11 @@ function rtp(game, action, body, n) {
     for (const k of ['a', 'b', 'c']) users[k] = { ...fakeUser(100000), username: k.toUpperCase() };
     let now = Date.now();
     for (let round = 0; round < 300; round++) {
-      // Blackjack: a stands on 17+, b doubles on 10/11, c sits out sometimes
       t.actions['blackjack/bet'](users.a, 'a', { bet: 100 });
       t.actions['blackjack/bet'](users.b, 'b', { bet: 50 });
       if (round % 2) t.actions['blackjack/bet'](users.c, 'c', { bet: 10 });
       assert.throws(() => t.actions['blackjack/bet'](users.a, 'a', { bet: 100 }));
-      // Hold'em antes
-      t.actions['holdem/bet'](users.a, 'a', { bet: 20 });
-      t.actions['holdem/bet'](users.b, 'b', { bet: 40 });
       now += 12500; t._tick(now);
-      // Hold'em: privacy, then decisions (before any timeout tick below moves the table on)
-      const ha = t.heSnapshot('a'), hb = t.heSnapshot('b');
-      assert.strictEqual(ha.phase, 'decide');
-      assert.strictEqual(ha.board.length, 3);
-      assert.ok(ha.seats.find((s) => s.username === 'A').cards.every(Boolean));
-      assert.ok(ha.seats.find((s) => s.username === 'B').cards.every((c) => c === null), "can't see B's cards");
-      assert.ok(hb.seats.find((s) => s.username === 'A').cards.every((c) => c === null), "B can't see A's cards");
-      assert.ok(ha.dealer.every((c) => c === null));
-      t.actions['holdem/call'](users.a, 'a');
-      if (round % 3) t.actions['holdem/fold'](users.b, 'b'); // otherwise b times out (= fold)
       const bs = t.bjSnapshot();
       if (bs.phase === 'playing') {
         assert.strictEqual(bs.dealer[1], null, 'hole card hidden');
@@ -262,41 +248,194 @@ function rtp(game, action, body, n) {
             else t.actions['blackjack/stand'](users[k], k);
           }
         }
-        // c never acts: timeout stands for them
         if (t.bjSnapshot().phase === 'playing') t._bjTick(now + 15500);
       }
+      now += 15500;
       assert.strictEqual(t.bjSnapshot().phase, 'result');
       assert.ok(t.bjSnapshot().dealer.every(Boolean), 'hole card shown at result');
-      if (t.heSnapshot('a').phase === 'decide') t._heTick(now + 15500);
-      now += 15500;
-      const hr = t.heSnapshot('b');
-      assert.strictEqual(hr.phase, 'result');
-      assert.strictEqual(hr.board.length, 5);
-      assert.ok(hr.seats.find((s) => s.username === 'A').cards.every(Boolean), 'called hands shown at showdown');
       now += 8000; t._tick(now);
       assert.strictEqual(t.bjSnapshot().phase, 'betting');
-      assert.strictEqual(t.heSnapshot('a').phase, 'betting');
       assert.strictEqual(t.bjSnapshot().seats.length, 0);
     }
     for (const k of ['a', 'b', 'c']) {
       const u = users[k];
       assert.strictEqual(u.balance, 100000 - u.stats.wagered + u.stats.won, `money conserved for ${k}`);
     }
-    // Ante needs room to call; refunds on shutdown
     const poor = { ...fakeUser(50), username: 'P' };
     users.p = poor;
-    assert.throws(() => t.actions['holdem/bet'](poor, 'p', { bet: 20 }));
-    assert.strictEqual(poor.balance, 50);
     t.actions['blackjack/bet'](poor, 'p', { bet: 30 });
     t.refundInFlight();
     assert.strictEqual(poor.balance, 50);
-    assert.ok(pushes.some((m) => m.type === 'holdem') && pushes.some((m) => m.type === 'blackjack'));
+    assert.ok(pushes.some((m) => m.type === 'blackjack'));
+  });
+
+  await test('poker room (PvP): rules, privacy, side pots, chips conserved over 1500 random hands', () => {
+    const createPoker = require('../server/poker');
+    const users = {};
+    const keys = ['a', 'b', 'c', 'd', 'e'];
+    for (const k of keys) users[k] = { ...fakeUser(100000), username: k.toUpperCase(), friends: [] };
+    const online = new Set(keys);
+    const sent = [];
+    const p = createPoker({
+      engine, manual: true, save() {}, notify() {},
+      settle: (key, game, bet, payout, details, ev) => engine.finish(users[key], game, bet, payout, details, ev),
+      sendTo: (k, m) => sent.push([k, m]), clientsKeys: () => new Set(keys), isOnline: (k) => online.has(k),
+      userOf: (k) => users[k], pub: (u) => ({ username: u.username, avatar: '🙂', level: 1 }),
+    });
+    const T = [...p._tables.values()][0];
+    const total = () => keys.reduce((a, k) => a + users[k].balance, 0) + T.seats.reduce((a, s) => a + (s ? s.stack + (s.inHand ? s.totalIn : 0) : 0), 0);
+    const START = total();
+    // Buy-in limits
+    assert.throws(() => p.actions['poker/sit'](users.a, 'a', { id: T.id, buyIn: T.minBuy - 1 }));
+    assert.throws(() => p.actions['poker/sit'](users.a, 'a', { id: T.id, buyIn: T.maxBuy + 1 }));
+    for (const k of keys.slice(0, 4)) p.actions['poker/sit'](users[k], k, { id: T.id, buyIn: T.minBuy + Math.floor(Math.random() * (T.maxBuy - T.minBuy)) });
+    assert.throws(() => p.actions['poker/sit'](users.a, 'a', { id: T.id, buyIn: T.minBuy }), 'already seated');
+    let now = Date.now(), hands = 0, sidepots = 0, privacyChecked = false;
+    for (let step = 0; step < 200000 && hands < 1500; step++) {
+      now += 300;
+      p._tick(now);
+      if (T.phase === 'playing') {
+        const s = T.seats[T.actor];
+        const st = p.tableState(T, s.key);
+        if (!privacyChecked) {
+          const other = st.seats.find((x, i) => x && i !== T.actor && x.inHand);
+          if (other) { assert.ok(other.cards.every((c) => c === null), "can't see other hole cards"); assert.ok(st.seats[T.actor].cards.every(Boolean)); privacyChecked = true; }
+        }
+        const other = keys.find((k) => k !== s.key && T.seats.some((x) => x && x.key === k));
+        if (other) assert.throws(() => p.actions['poker/act'](users[other], other, { action: 'call' }), 'only the actor can act');
+        const y = st.you;
+        const r = Math.random();
+        if (r < 0.15) p.actions['poker/act'](users[s.key], s.key, { action: 'fold' });
+        else if (r < 0.65) p.actions['poker/act'](users[s.key], s.key, { action: y.canCheck ? 'check' : 'call' });
+        else if (y.canRaise) p.actions['poker/act'](users[s.key], s.key, { action: 'raise', amount: r > 0.93 ? y.maxRaiseTo : y.minRaiseTo + Math.floor(Math.random() * 50) });
+        else p.actions['poker/act'](users[s.key], s.key, { action: 'call' });
+      }
+      if (T.phase === 'showdown' && !T._counted) { T._counted = true; hands++; if (T.results.pots.length > 1) sidepots++; }
+      if (T.phase !== 'showdown') T._counted = false;
+      if (total() !== START) throw new Error(`chips not conserved at step ${step}`);
+      for (const k of keys) {
+        const seated = T.seats.some((x) => x && x.key === k);
+        if (!seated && Math.random() < 0.02 && users[k].balance > T.maxBuy) { try { p.actions['poker/sit'](users[k], k, { id: T.id, buyIn: T.minBuy }); } catch { /* table full */ } }
+        if (seated && Math.random() < 0.002) p.actions['poker/leave'](users[k], k);
+      }
+      if (Math.random() < 0.01) { const k = keys[Math.floor(Math.random() * 5)]; if (online.has(k)) online.delete(k); else online.add(k); }
+    }
+    assert.ok(hands >= 1500, 'hands played ' + hands);
+    assert.ok(sidepots > 0, 'side pots happened');
+    assert.ok(privacyChecked);
+    p.refundInFlight();
+    assert.strictEqual(keys.reduce((a, k) => a + users[k].balance, 0), START, 'all chips returned');
+    const net = keys.reduce((a, k) => a + (users[k].stats.perGame.pokerroom?.wagered || 0) - (users[k].stats.perGame.pokerroom?.won || 0), 0);
+    assert.strictEqual(net, 0, 'no rake: wagered == won across players');
+    // Private tables are only visible to the owner's friends.
+    users.f = { ...fakeUser(100000), username: 'F', friends: ['b'] };
+    const priv = p.actions['poker/create'](users.f, 'f', { stakes: 'low' });
+    assert.ok(p.lobbyFor('f').some((t) => t.id === priv.id) && p.lobbyFor('b').some((t) => t.id === priv.id));
+    assert.ok(!p.lobbyFor('e').some((t) => t.id === priv.id));
+    assert.throws(() => p.actions['poker/watch'](users.e, 'e', { id: priv.id }));
+  });
+
+  await test('horse racing: odds, settlement, conservation', () => {
+    const createHorses = require('../server/horses');
+    const users = { a: { ...fakeUser(1e9), username: 'A' } };
+    const msgs = [];
+    const h = createHorses({
+      engine, cfg: { maxBet: 1e7 }, manual: true, save() {}, broadcast: (m) => msgs.push(m),
+      settle: (key, game, bet, payout, details, ev) => engine.finish(users[key], game, bet, payout, details, ev),
+      userOf: (k) => users[k], pub: (u) => ({ username: u.username }),
+    });
+    let now = Date.now();
+    const wins = new Array(9).fill(0);
+    for (let race = 0; race < 3000; race++) {
+      const s = h.snapshot();
+      assert.strictEqual(s.phase, 'betting');
+      assert.strictEqual(s.horses.length, 8);
+      assert.strictEqual(s.script, null, 'no spoilers while betting');
+      const pick = 1 + (race % 8);
+      h.actions['horses/bet'](users.a, 'a', { horse: pick, type: race % 2 ? 'place' : 'win', amount: 100 });
+      now += 26000; h._tick(now);
+      assert.strictEqual(h.snapshot().phase, 'racing');
+      assert.throws(() => h.actions['horses/bet'](users.a, 'a', { horse: 1, amount: 100 }));
+      now += 18000; h._tick(now);
+      const r = h.snapshot();
+      assert.strictEqual(r.phase, 'result');
+      assert.strictEqual(new Set(r.order).size, 8);
+      wins[r.order[0]]++;
+      now += 8000; h._tick(now);
+    }
+    const u = users.a;
+    const rtpH = u.stats.won / u.stats.wagered;
+    assert.ok(rtpH > 0.8 && rtpH < 1.1, 'horses RTP ' + rtpH);
+    assert.strictEqual(u.balance, 1e9 - u.stats.wagered + u.stats.won);
+    assert.throws(() => h.actions['horses/bet'](u, 'a', { horse: 9, amount: 10 }));
+    h.actions['horses/bet'](u, 'a', { horse: 1, amount: 50 });
+    const before = u.balance;
+    h.refundInFlight();
+    assert.strictEqual(u.balance, before + 50);
+  });
+
+  await test('sportsbook: real-feed parsing, odds, parlays, settlement, refunds', async () => {
+    const createSports = require('../server/sports');
+    const users = { a: { ...fakeUser(10000), username: 'A' } };
+    const db = { data: { sportsBets: [], users } };
+    const sent = [];
+    const day = (d) => new Date(Date.now() + d * 864e5).toISOString();
+    const team = (id, name, abbr, score, winner) => ({ homeAway: id, score: String(score), winner, team: { displayName: name, shortDisplayName: name.split(' ').pop(), abbreviation: abbr, color: '112233' }, records: [{ summary: '10-5' }] });
+    const ev = (id, state, completed, scores, ml) => ({
+      id, date: day(1), status: { type: { state, completed, name: completed ? 'STATUS_FINAL' : 'STATUS_SCHEDULED', shortDetail: completed ? 'Final' : '7:00 PM' } },
+      competitions: [{ competitors: [team('home', 'Home City Hawks', 'HCH', scores[0], scores[0] > scores[1]), team('away', 'Away Town Bears', 'ATB', scores[1], scores[1] > scores[0])],
+        odds: ml ? [{ moneyline: { home: { close: { odds: ml[0] } }, away: { close: { odds: ml[1] } } } }] : [] }],
+    });
+    let feed = { g1: ev('g1', 'pre', false, [0, 0], ['-150', '+130']), g2: ev('g2', 'pre', false, [0, 0], null) };
+    const fetchImpl = async (url) => ({
+      ok: true,
+      json: async () => {
+        if (/summary\?event=/.test(url)) { const id = url.split('event=')[1]; return { header: { competitions: [feed[id].competitions[0] && { ...feed[id].competitions[0], status: feed[id].status }] } }; }
+        return /football\/nfl/.test(url) ? { events: Object.values(feed) } : { events: [] };
+      },
+    });
+    const s = createSports({ engine, cfg: { maxBet: 1e6 }, db, settle: (key, game, bet, payout, details, e) => engine.finish(users[key], game, bet, payout, details, e), sendTo: (k, m) => sent.push(m), save() {}, userOf: (k) => users[k], fetchImpl, manual: true });
+    assert.strictEqual(s.americanToDecimal(-150), 1.66);
+    assert.strictEqual(s.americanToDecimal(130), 2.3);
+    await s.refresh();
+    const nfl = s.actions['sports/list']().leagues.find((l) => l.id === 'nfl');
+    assert.ok(nfl && nfl.games.length === 2);
+    const g1 = nfl.games.find((g) => g.id === 'g1'), g2 = nfl.games.find((g) => g.id === 'g2');
+    assert.strictEqual(g1.odds.home, 1.66);
+    assert.ok(g2.odds.home > 1 && g2.odds.away > 1, 'estimated odds when the feed has none');
+    assert.ok(g1.open);
+    // Odds changed → 409; duplicate game in a parlay → error.
+    assert.throws(() => s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'home', odds: 1.9 }], stake: 100 }), (e) => e.status === 409);
+    assert.throws(() => s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'home' }, { game: 'g1', pick: 'away' }], stake: 100 }));
+    assert.throws(() => s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'draw' }], stake: 100 }), 'no draw in NFL');
+    s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'home', odds: 1.66 }], stake: 1000 });
+    s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'away' }], stake: 1000 });
+    s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'home' }, { game: 'g2', pick: 'home' }], stake: 500 });
+    assert.strictEqual(users.a.balance, 10000 - 2500);
+    // g1 finishes 24-17 home; g2 is postponed.
+    feed.g1 = ev('g1', 'post', true, [24, 17], ['-150', '+130']);
+    feed.g2 = { ...ev('g2', 'post', false, [0, 0], null) };
+    feed.g2.status.type.name = 'STATUS_POSTPONED';
+    await s.refresh();
+    await s.settleAll();
+    const mine = s.actions['sports/mine'](users.a, 'a').bets;
+    const byPick = (p, n) => mine.find((b) => b.legs.length === n && b.legs[0].pick === p);
+    assert.strictEqual(byPick('home', 1).status, 'won');
+    assert.strictEqual(byPick('home', 1).payout, 1660);
+    assert.strictEqual(byPick('away', 1).status, 'lost');
+    const parlay = mine.find((b) => b.legs.length === 2);
+    assert.strictEqual(parlay.status, 'won', 'void leg drops out of the parlay');
+    assert.strictEqual(parlay.payout, Math.floor(500 * 1.66));
+    assert.strictEqual(users.a.balance, 10000 - 2500 + 1660 + Math.floor(500 * 1.66));
+    assert.ok(sent.some((m) => m.type === 'sportsbet'));
+    // Started games can't be bet on.
+    assert.throws(() => s.actions['sports/bet'](users.a, 'a', { legs: [{ game: 'g1', pick: 'home' }], stake: 10 }));
   });
 
   console.log('End-to-end API');
   const dataFile = path.join(os.tmpdir(), `velvet-test-${Date.now()}.json`);
   const port = 3900 + Math.floor(Math.random() * 90);
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1' }, stdio: 'pipe' });
+  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1', NO_SPORTS_FEED: '1' }, stdio: 'pipe' });
   await new Promise((res, rej) => { proc.stdout.on('data', (d) => /running/.test(d) && res()); proc.on('exit', rej); setTimeout(() => rej(new Error('server start timeout')), 8000); });
   const base = `http://127.0.0.1:${port}`;
   let cookie = '';
@@ -598,9 +737,50 @@ function rtp(game, action, body, n) {
       let r = null;
       for (let tries = 0; tries < 60; tries++) { r = await call('POST', '/api/live/blackjack/bet', { bet: 10 }); if (r.status === 200) break; await new Promise((res) => setTimeout(res, 500)); }
       assert.strictEqual(r.status, 200, JSON.stringify(r.data));
-      for (let tries = 0; tries < 60; tries++) { r = await call('POST', '/api/live/holdem/bet', { bet: 10 }); if (r.status === 200) break; await new Promise((res) => setTimeout(res, 500)); }
-      assert.strictEqual(r.status, 200, JSON.stringify(r.data));
-      assert.strictEqual((await call('POST', '/api/live/holdem/nope', {})).status, 404);
+      assert.strictEqual((await call('POST', '/api/live/holdem/bet', {})).status, 404, "old vs-dealer hold'em is gone");
+    });
+    await test('gifts, bonus wheel, quick quests over HTTP', async () => {
+      const me = (await call('GET', '/api/me')).data.user;
+      assert.ok(me.level >= 2, 'level ' + me.level);
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'tester_1', amount: 100 })).status, 400, 'not to yourself');
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'no_one_xyz', amount: 100 })).status, 404);
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 1 })).status, 400, 'minimum');
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 1e9 })).status, 400, 'balance');
+      const g = await call('POST', '/api/gift', { username: 'player_b', amount: 250 });
+      assert.strictEqual(g.status, 200, JSON.stringify(g.data));
+      assert.strictEqual(g.data.user.balance, me.balance - 250 + (g.data.unlocked || []).reduce((a, x) => a + x.reward, 0));
+      assert.strictEqual(g.data.user.gifts.sentToday, 250);
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 25000 })).status, 400, 'daily cap');
+      const w = await call('POST', '/api/bonus-wheel');
+      assert.strictEqual(w.status, 200, JSON.stringify(w.data));
+      assert.ok(w.data.prize >= 250 && w.data.user.bonusWheel.available === false);
+      assert.strictEqual((await call('POST', '/api/bonus-wheel')).status, 400, 'cooldown');
+      const t = (await call('GET', '/api/tasks')).data;
+      const quick = t.quick || (t.tasks && t.tasks.quick);
+      assert.ok(Array.isArray(quick) && quick.length === 3, 'three quick quests');
+    });
+    await test('poker room, horse racing and sportsbook over HTTP', async () => {
+      const list = (await call('POST', '/api/live/poker/list')).data;
+      assert.ok(list.tables.length >= 4);
+      const tb = list.tables[0];
+      const before = (await call('GET', '/api/me')).data.user.balance;
+      const s = await call('POST', '/api/live/poker/sit', { id: tb.id, buyIn: tb.minBuy });
+      assert.strictEqual(s.status, 200, JSON.stringify(s.data));
+      assert.strictEqual(s.data.balance, before - tb.minBuy);
+      assert.strictEqual(s.data.table.you.seat >= 0, true);
+      const l = await call('POST', '/api/live/poker/leave');
+      assert.strictEqual(l.data.balance, before, 'chips returned when leaving');
+      const c = await call('POST', '/api/live/poker/create', { stakes: 'micro' });
+      assert.strictEqual(c.status, 200);
+      assert.ok((await call('POST', '/api/live/poker/list')).data.tables.some((x) => x.id === c.data.id && x.priv));
+      const hs = await call('POST', '/api/live/horses/bet', { horse: 3, type: 'place', amount: 10 });
+      assert.strictEqual(hs.status, 200, JSON.stringify(hs.data));
+      assert.strictEqual((await call('POST', '/api/live/horses/bet', { horse: 99, amount: 10 })).status, 400);
+      const sp = await call('POST', '/api/live/sports/list');
+      assert.strictEqual(sp.status, 200);
+      assert.ok(Array.isArray(sp.data.leagues));
+      assert.strictEqual((await call('POST', '/api/live/sports/bet', { legs: [{ game: 'nope', pick: 'home' }], stake: 10 })).status, 400);
+      assert.deepStrictEqual((await call('POST', '/api/live/sports/mine')).data.bets, []);
     });
     await test('logout and login with wrong/right password', async () => {
       await call('POST', '/api/logout');
