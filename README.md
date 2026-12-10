@@ -1,0 +1,158 @@
+# ♛ Velvet Casino Arcade
+
+A free, browser-based casino-style arcade played **only** with a fictional currency, **Velvet Bucks (VB)**.
+No real money, no purchases, no withdrawals, no prizes, and no payment processors of any kind.
+
+- **10 games:** Slots, Blackjack, Roulette (European), Crash, Mines, Plinko, Poker (Jacks or Better video poker), Baccarat, Dice, Coin Flip
+- **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards, game history, per-game statistics, 15 achievements with VB rewards, synthesized sound effects and animations
+- **Responsible design:** fictional-currency notices on every page, 13+ age check at sign-up (birth year is checked, never stored), a required "this is fictional" confirmation, optional break reminders showing play time and session result, no purchase flow anywhere
+- **Zero dependencies:** plain Node.js (18+) server plus vanilla HTML/CSS/JS. No `npm install` and no build step. The whole thing is about 150 KB.
+
+---
+
+## Quick start (local)
+
+1. Install **Node.js 18 or newer** from https://nodejs.org (free).
+2. Open a terminal in this folder and run:
+
+   ```bash
+   npm start
+   ```
+   (or `node server.js`)
+
+3. Open **http://localhost:3000**, create an account and play.
+
+Data is saved to `data/db.json` (created automatically). Delete that file to reset everything.
+
+### Run the tests
+
+```bash
+npm test
+```
+
+This runs unit tests (hand evaluation, blackjack totals, mines maths), payout simulations that check every game's
+house edge is sane (e.g. slots ≈ 96%, dice ≈ 99%), and an end-to-end test that starts a real server and plays every game over HTTP.
+
+---
+
+## Configuration
+
+Everything is in [`server/config.js`](server/config.js). Common settings can also be set with environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3000` | Port to listen on |
+| `HOST` | `0.0.0.0` | Interface to bind |
+| `DATA_FILE` | `./data/db.json` | Where accounts and balances are stored |
+| `SECURE_COOKIES` | off | Set to `1` when served over **HTTPS** (required for real deployments) |
+| `TRUST_PROXY` | off | Set to `1` behind a reverse proxy (Render, Railway, Fly, Nginx) so rate limiting sees real IPs |
+| `CURRENCY_NAME` / `CURRENCY_SHORT` | `Velvet Bucks` / `VB` | Rename the fictional currency |
+
+Starting balance (10,000), daily reward amounts, refill rules, min/max bet and minimum age are in `config.js`.
+
+> **About the currency name:** "V-Bucks" is Epic Games' trademarked Fortnite currency, and "win V-Bucks" sites are a common
+> scam aimed at kids. Using that name could confuse players into thinking they can win real V-Bucks, and could cause trademark
+> trouble if published, so this project uses an original name.
+
+---
+
+## Deployment
+
+The app is one Node process with one JSON data file. Any host that runs Node and has a **persistent disk** works.
+
+### Option A (free): Render + Upstash
+Render's free plan has no persistent disk and wipes files whenever the service sleeps, so the free setup stores
+data in **Upstash Redis** (free tier, no credit card) instead of a file.
+
+1. Create a free database at https://upstash.com (Redis, any region near your Render region). Copy its
+   **REST URL** and **REST Token** (the "REST API" section of the database page).
+2. Put this project in a GitHub repository (do **not** upload the `data/` folder).
+3. On https://render.com choose **New → Blueprint**, pick the repo. Render reads `render.yaml` and asks for
+   `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: paste them in.
+4. After the deploy finishes, your site is at `https://<service-name>.onrender.com`.
+
+Free Render services sleep after ~15 minutes idle; the first visit after that takes up to a minute to wake up.
+Data is safe in Upstash during sleeps and redeploys.
+
+### Option B: Render with a paid disk
+1. Push this folder to a GitHub repository.
+2. On https://render.com create a **Web Service** from the repo.
+   - Build command: *(leave empty)*
+   - Start command: `node server.js`
+3. Environment variables: `SECURE_COOKIES=1`, `TRUST_PROXY=1`, `DATA_FILE=/var/data/db.json`.
+4. Add a **Persistent Disk** mounted at `/var/data`. Without a disk, accounts reset on every deploy or restart.
+
+### Option C: Railway / Fly.io
+Same idea: start command `node server.js`, set the three environment variables above, and attach a volume for `DATA_FILE`.
+
+### Option D: Your own server (VPS / Raspberry Pi)
+```bash
+# on the server
+git clone <your repo> velvet && cd velvet
+SECURE_COOKIES=1 TRUST_PROXY=1 PORT=3000 node server.js
+```
+Put it behind **Caddy** or **Nginx** for HTTPS (Caddy gets a free Let's Encrypt certificate automatically):
+```
+yourdomain.com {
+    reverse_proxy localhost:3000
+}
+```
+Use `pm2` or a systemd service to keep it running and restart on reboot.
+
+**Backups:** copy `db.json` regularly. Writes are atomic (temp file + rename), so a copy is always consistent.
+
+**Scale:** the JSON store is fine for a hobby site with hundreds of players. For thousands of concurrent players, swap
+`server/store.js` for SQLite or Postgres.
+
+---
+
+## Security notes
+
+- Passwords are hashed with **scrypt** (random 16-byte salt per user) and compared in constant time.
+- Sessions use random 256-bit tokens; only a SHA-256 hash is stored server-side. Cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` when `SECURE_COOKIES=1`.
+- CSRF defence: state-changing requests must be JSON and carry a custom header, plus SameSite cookies.
+- Rate limits on login, registration, password changes, game actions and overall API traffic.
+- Strict Content-Security-Policy (no inline scripts, no third-party resources), `X-Frame-Options: DENY`, `nosniff`, no referrer.
+- Static file serving is protected against path traversal; request bodies are capped at 16 KB.
+- **All game outcomes are decided on the server** with `crypto.randomInt`. The browser only animates results, so players can't edit their balance or rig games from DevTools. Hidden information (mine positions, crash point, the dealer's hole card, the remaining deck) never leaves the server until it is revealed.
+- Usernames are restricted to letters, numbers and underscores, with a basic blocklist for offensive names.
+
+## Game rules & payouts
+
+| Game | Rules | Return to player |
+|---|---|---|
+| Slots | 3 reels, 1 payline. 3× 7 = 500x … 3× cherry = 10x; any two cherries = 1.5x | ≈ 96% |
+| Blackjack | 6 decks, dealer stands on all 17s, BJ pays 3:2, double on any 2 cards, split once (split aces get one card) | ≈ 99% |
+| Roulette | European single zero. Straight 35:1, dozens/columns 2:1, even-money bets 1:1 | 97.3% |
+| Crash | Multiplier grows exponentially; P(reaching m) = 0.99 / m. Optional auto cash-out | 99% |
+| Mines | 5×5 grid, 1–24 mines, multiplier = 0.99 × fair odds | 99% |
+| Plinko | 12 rows, low/medium/high risk tables (up to 170x) | ≈ 99% |
+| Poker | Jacks or Better video poker, 9/6 paytable | ≈ 99% |
+| Baccarat | Standard third-card rules. Player 1:1, Banker 0.95:1, Tie 8:1 | ≈ 98.9% (banker) |
+| Dice | Roll 0–99.99 over/under a target. Multiplier = 99 / win chance | 99% |
+| Coin Flip | 50/50, pays 1.96x | 98% |
+
+## Project structure
+
+```
+server.js              HTTP server, auth, sessions, API routes, static files
+server/config.js       All settings
+server/games.js        Game engine: every outcome is decided here
+server/achievements.js Achievement definitions + unlock checks
+server/store.js        Atomic JSON-file storage
+public/index.html      App shell
+public/css/style.css   Theme (dark, purple and gold), animations, responsive layout
+public/js/app.js       Router, auth screens, lobby, leaderboard, profile, safeguards
+public/js/ui.js        Shared UI helpers (bet control, cards, toasts, modals, confetti)
+public/js/sound.js     Web Audio sound effects (no audio files)
+public/js/games/*.js   One file per game (rendering and animation)
+test/run-tests.js      Tests
+```
+
+## Disclaimer
+
+Velvet Casino Arcade is a free game for entertainment only. Velvet Bucks have no monetary value and cannot be purchased,
+redeemed, transferred or exchanged for money, goods, or anything of value. This project does not offer real-money gambling.
+If gambling is affecting you or someone you know, talk to a trusted adult or contact a support service (US: 1-800-GAMBLER).
+
+License: MIT

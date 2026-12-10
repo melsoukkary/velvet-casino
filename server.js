@@ -1,0 +1,393 @@
+'use strict';
+// Velvet Casino Arcade: zero-dependency Node.js server (Node 18+).
+// Play-money only. No payments, no cash value, no real-money gambling.
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { promisify } = require('util');
+
+const CONFIG = require('./server/config');
+const Store = require('./server/store');
+const achievements = require('./server/achievements');
+const createEngine = require('./server/games');
+
+const scrypt = promisify(crypto.scrypt);
+const db = new Store(CONFIG.dataFile);
+const engine = createEngine(CONFIG, achievements);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DAY = 24 * 60 * 60 * 1000;
+
+// ------------------------------- Helpers -------------------------------------
+class HttpError extends Error {
+  constructor(status, msg) { super(msg); this.status = status; this.expose = true; }
+}
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+};
+
+function sendJson(res, status, obj, headers = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(body);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 16 * 1024) { reject(new HttpError(413, 'Request too large.')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        resolve(v && typeof v === 'object' ? v : {});
+      } catch { reject(new HttpError(400, 'Invalid JSON.')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const clientIp = (req) => (CONFIG.trustProxy && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '?';
+const todayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+
+// ------------------------------ Rate limiting --------------------------------
+const buckets = new Map();
+function rateLimit(key, max, windowMs) {
+  const now = Date.now();
+  let b = buckets.get(key);
+  if (!b || now - b.start > windowMs) { b = { start: now, n: 0 }; buckets.set(key, b); }
+  b.n++;
+  if (b.n > max) throw new HttpError(429, 'Too many requests. Please slow down and try again shortly.');
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of buckets) if (now - b.start > 60 * 60 * 1000) buckets.delete(k);
+}, 10 * 60 * 1000).unref();
+
+// ------------------------------- Auth ----------------------------------------
+const SCRYPT_OPTS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+async function hashPassword(pw, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
+  const hash = await scrypt(pw, salt, 64, SCRYPT_OPTS);
+  return { salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+async function verifyPassword(pw, user) {
+  const { hash } = await hashPassword(pw, user.salt);
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(user.passHash, 'hex'));
+}
+
+const BLOCKED_NAME_PARTS = ['admin', 'moderator', 'support', 'staff', 'fuck', 'shit', 'bitch', 'cunt', 'nigg', 'fag', 'rape', 'nazi', 'whore', 'slut', 'dick', 'pussy', 'porn'];
+function validateUsername(name) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new HttpError(400, 'Username must be 3–16 letters, numbers or underscores.');
+  const lower = name.toLowerCase();
+  if (BLOCKED_NAME_PARTS.some((w) => lower.includes(w))) throw new HttpError(400, 'Please choose a different username.');
+}
+function validatePassword(pw) {
+  if (typeof pw !== 'string' || pw.length < 8 || pw.length > 128) throw new HttpError(400, 'Password must be 8–128 characters.');
+}
+
+function createSession(res, username) {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.data.sessions[sha256(token)] = { u: username, exp: Date.now() + CONFIG.sessionDays * DAY };
+  db.save();
+  setSessionCookie(res, token, CONFIG.sessionDays * 24 * 3600);
+}
+function setSessionCookie(res, token, maxAge) {
+  const parts = [`sid=${token}`, 'HttpOnly', 'SameSite=Strict', 'Path=/', `Max-Age=${maxAge}`];
+  if (CONFIG.secureCookies) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+function currentUser(req) {
+  const token = parseCookies(req).sid;
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const key = sha256(token);
+  const s = db.data.sessions[key];
+  if (!s) return null;
+  if (s.exp < Date.now()) { delete db.data.sessions[key]; db.save(); return null; }
+  const user = db.data.users[s.u];
+  return user ? { user, sessionKey: key } : null;
+}
+setInterval(() => {
+  const now = Date.now();
+  let changed = false;
+  for (const [k, s] of Object.entries(db.data.sessions)) if (s.exp < now) { delete db.data.sessions[k]; changed = true; }
+  if (changed) db.save();
+}, 60 * 60 * 1000).unref();
+
+// ------------------------------ User model -----------------------------------
+const AVATARS = ['🦊', '🐼', '🐯', '🦁', '🐸', '🐙', '🦄', '🐲', '🦉', '🐺', '🤖', '👾', '🎩', '💎', '🔥', '⭐'];
+
+function newUser(username, pass) {
+  return {
+    username,
+    passHash: pass.hash,
+    salt: pass.salt,
+    createdAt: Date.now(),
+    avatar: AVATARS[crypto.randomInt(AVATARS.length)],
+    balance: CONFIG.startingBalance,
+    stats: { rounds: 0, wagered: 0, won: 0, wins: 0, losses: 0, biggestWin: 0, bestMultiplier: 0, coinStreak: 0, perGame: {} },
+    history: [],
+    achievements: {},
+    daily: { last: null, streak: 0 },
+    lastRefill: 0,
+    active: {},
+  };
+}
+
+function dailyInfo(u) {
+  const today = todayKey();
+  const yesterday = todayKey(Date.now() - DAY);
+  const available = u.daily.last !== today;
+  const nextStreak = u.daily.last === yesterday ? u.daily.streak + 1 : available ? 1 : u.daily.streak;
+  const reward = CONFIG.dailyBase + CONFIG.dailyStreakBonus * (Math.min(nextStreak, CONFIG.dailyStreakMax) - 1);
+  const midnight = new Date(today + 'T00:00:00.000Z').getTime() + DAY;
+  return { available, streak: u.daily.streak, reward, nextAt: available ? null : midnight };
+}
+function refillInfo(u) {
+  const readyAt = (u.lastRefill || 0) + CONFIG.refillCooldownMs;
+  return { eligible: u.balance < CONFIG.refillThreshold, available: u.balance < CONFIG.refillThreshold && Date.now() >= readyAt, nextAt: readyAt, amount: CONFIG.refillAmount };
+}
+function publicUser(u) {
+  return {
+    username: u.username,
+    avatar: u.avatar,
+    balance: u.balance,
+    createdAt: u.createdAt,
+    stats: u.stats,
+    achievements: u.achievements,
+    daily: dailyInfo(u),
+    refill: refillInfo(u),
+    active: Object.keys(u.active || {}),
+  };
+}
+
+// -------------------------------- Routes -------------------------------------
+const routes = {};
+const route = (method, p, fn, opts = {}) => { routes[`${method} ${p}`] = { fn, ...opts }; };
+
+route('GET', '/api/config', () => ({
+  currencyName: CONFIG.currencyName,
+  currencyShort: CONFIG.currencyShort,
+  startingBalance: CONFIG.startingBalance,
+  minBet: CONFIG.minBet,
+  maxBet: CONFIG.maxBet,
+  minAge: CONFIG.minAge,
+  avatars: AVATARS,
+  achievements: achievements.DEFS,
+  games: engine.info,
+}));
+
+route('POST', '/api/register', async (req, res, body) => {
+  rateLimit('reg:' + clientIp(req), 10, 60 * 60 * 1000);
+  const { username, password, birthYear, acceptTerms } = body;
+  validateUsername(username);
+  validatePassword(password);
+  const year = Number(birthYear);
+  const nowYear = new Date().getUTCFullYear();
+  if (!Number.isInteger(year) || year < 1900 || year > nowYear) throw new HttpError(400, 'Please enter a valid birth year.');
+  // Birth year is only checked, never stored.
+  if (nowYear - year < CONFIG.minAge) throw new HttpError(403, `You must be at least ${CONFIG.minAge} to play.`);
+  if (acceptTerms !== true) throw new HttpError(400, 'Please confirm you understand the currency is fictional.');
+  const key = username.toLowerCase();
+  if (db.data.users[key]) throw new HttpError(409, 'That username is taken.');
+  const pass = await hashPassword(password);
+  if (db.data.users[key]) throw new HttpError(409, 'That username is taken.');
+  db.data.users[key] = newUser(username, pass);
+  db.save();
+  createSession(res, key);
+  return { user: publicUser(db.data.users[key]) };
+});
+
+route('POST', '/api/login', async (req, res, body) => {
+  rateLimit('login:' + clientIp(req), 20, 15 * 60 * 1000);
+  const { username, password } = body;
+  if (typeof username !== 'string' || typeof password !== 'string' || password.length > 128) throw new HttpError(400, 'Invalid username or password.');
+  const user = db.data.users[username.toLowerCase()];
+  if (!user) {
+    await hashPassword(password); // equalize timing
+    throw new HttpError(401, 'Invalid username or password.');
+  }
+  if (!(await verifyPassword(password, user))) throw new HttpError(401, 'Invalid username or password.');
+  createSession(res, username.toLowerCase());
+  return { user: publicUser(user) };
+});
+
+route('POST', '/api/logout', (req, res, body, ctx) => {
+  delete db.data.sessions[ctx.sessionKey];
+  db.save();
+  setSessionCookie(res, '', 0);
+  return { ok: true };
+}, { auth: true });
+
+route('GET', '/api/me', (req, res, body, ctx) => ({ user: publicUser(ctx.user) }), { auth: true });
+
+route('POST', '/api/profile', (req, res, body, ctx) => {
+  if (!AVATARS.includes(body.avatar)) throw new HttpError(400, 'Invalid avatar.');
+  ctx.user.avatar = body.avatar;
+  db.save();
+  return { user: publicUser(ctx.user) };
+}, { auth: true });
+
+route('POST', '/api/password', async (req, res, body, ctx) => {
+  rateLimit('pw:' + ctx.user.username, 10, 15 * 60 * 1000);
+  if (typeof body.current !== 'string' || !(await verifyPassword(body.current, ctx.user))) throw new HttpError(401, 'Current password is incorrect.');
+  validatePassword(body.next);
+  const pass = await hashPassword(body.next);
+  ctx.user.passHash = pass.hash;
+  ctx.user.salt = pass.salt;
+  // Sign out every other session.
+  const key = ctx.user.username.toLowerCase();
+  for (const [k, s] of Object.entries(db.data.sessions)) if (s.u === key && k !== ctx.sessionKey) delete db.data.sessions[k];
+  db.save();
+  return { ok: true };
+}, { auth: true });
+
+route('POST', '/api/daily', (req, res, body, ctx) => {
+  const u = ctx.user;
+  const info = dailyInfo(u);
+  if (!info.available) throw new HttpError(400, 'Daily reward already claimed. Come back tomorrow!');
+  const yesterday = todayKey(Date.now() - DAY);
+  u.daily.streak = u.daily.last === yesterday ? u.daily.streak + 1 : 1;
+  u.daily.last = todayKey();
+  u.balance += info.reward;
+  const unlocked = achievements.check(u, {});
+  db.save();
+  return { reward: info.reward, unlocked, user: publicUser(u) };
+}, { auth: true });
+
+route('POST', '/api/refill', (req, res, body, ctx) => {
+  const u = ctx.user;
+  const info = refillInfo(u);
+  if (!info.eligible) throw new HttpError(400, `Refills are only for balances under ${CONFIG.refillThreshold}.`);
+  if (!info.available) throw new HttpError(400, 'Refill is on cooldown.');
+  u.balance += CONFIG.refillAmount;
+  u.lastRefill = Date.now();
+  db.save();
+  return { reward: CONFIG.refillAmount, user: publicUser(u) };
+}, { auth: true });
+
+route('GET', '/api/history', (req, res, body, ctx) => ({ history: ctx.user.history }), { auth: true });
+
+route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
+  const type = url.searchParams.get('type');
+  const pick = {
+    balance: (u) => u.balance,
+    biggestWin: (u) => u.stats.biggestWin,
+    wagered: (u) => u.stats.wagered,
+    achievements: (u) => Object.keys(u.achievements).length,
+  }[type] || ((u) => u.balance);
+  const rows = Object.values(db.data.users)
+    .map((u) => ({ username: u.username, avatar: u.avatar, value: pick(u) }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 25);
+  const me = ctx.user.username;
+  const all = Object.values(db.data.users).map(pick).sort((a, b) => b - a);
+  const myRank = all.indexOf(pick(ctx.user)) + 1;
+  return { type: type || 'balance', rows, me, myRank, players: all.length };
+}, { auth: true });
+
+// Game actions: POST /api/game/<game>/<action>
+async function gameRoute(req, res, body, ctx, game, action) {
+  rateLimit('game:' + ctx.user.username, 40, 5000);
+  const result = engine.handle(ctx.user, game, action, body);
+  db.save();
+  return result;
+}
+
+// ------------------------------ Static files ---------------------------------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+};
+function serveStatic(req, res, pathname) {
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch { rel = '/'; }
+  if (rel === '/' || !path.extname(rel)) rel = '/index.html';
+  const file = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403, SECURITY_HEADERS); return res.end('Forbidden'); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const ext = path.extname(file);
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      // Files are tiny; always revalidate so players get updates immediately after a deploy.
+      'Cache-Control': 'no-cache',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+}
+
+// -------------------------------- Server -------------------------------------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  if (!p.startsWith('/api/')) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SECURITY_HEADERS); return res.end(); }
+    return serveStatic(req, res, p);
+  }
+  try {
+    rateLimit('ip:' + clientIp(req), 600, 60 * 1000);
+    let r = routes[`${req.method} ${p}`];
+    let gameParams = null;
+    const gm = p.match(/^\/api\/game\/([a-z]+)\/([a-z]+)$/);
+    if (!r && gm && req.method === 'POST') { r = { auth: true }; gameParams = [gm[1], gm[2]]; }
+    if (!r) throw new HttpError(404, 'Not found.');
+
+    let body = {};
+    if (req.method === 'POST') {
+      // CSRF defence: JSON only + custom header (cannot be sent cross-site without CORS) + SameSite=Strict cookie.
+      if (!String(req.headers['content-type'] || '').startsWith('application/json') || req.headers['x-requested-with'] !== 'velvet') {
+        throw new HttpError(403, 'Forbidden.');
+      }
+      body = await readJson(req);
+    }
+    const ctx = currentUser(req) || {};
+    if (r.auth && !ctx.user) throw new HttpError(401, 'Please log in.');
+    const out = gameParams ? await gameRoute(req, res, body, ctx, ...gameParams) : await r.fn(req, res, body, ctx, url);
+    sendJson(res, 200, out);
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    sendJson(res, status, { error: err.expose ? err.message : 'Something went wrong.' });
+  }
+});
+
+async function shutdown() {
+  try { await db.flush(); } catch (e) { console.error('Failed to save data:', e); }
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+db.init().then(() => {
+  server.listen(CONFIG.port, CONFIG.host, () => {
+    console.log(`🎰 Velvet Casino Arcade running at http://localhost:${CONFIG.port}`);
+    console.log(`   Data stored in: ${db.mode}`);
+    console.log('   Play-money only: no real currency, no payments.');
+  });
+}).catch((e) => {
+  console.error('Could not load data:', e.message);
+  process.exit(1);
+});

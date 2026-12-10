@@ -1,0 +1,15 @@
+{
+  "name": "velvet-casino-arcade",
+  "version": "1.0.0",
+  "description": "A play-money casino arcade with fictional currency. No real money, no payments.",
+  "main": "server.js",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run-tests.js"
+  }
+}

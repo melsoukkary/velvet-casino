@@ -1,0 +1,18 @@
+# Render Blueprint: lets Render set the service up automatically.
+services:
+  - type: web
+    name: velvet-casino
+    runtime: node
+    plan: free
+    buildCommand: "echo no build needed"
+    startCommand: node server.js
+    healthCheckPath: /api/config
+    envVars:
+      - key: SECURE_COOKIES
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false   # Render will ask you to paste this
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false   # Render will ask you to paste this
