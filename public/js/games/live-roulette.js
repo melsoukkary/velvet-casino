@@ -3,6 +3,7 @@ import { $, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import { live, liveState } from '../live.js';
 import { boardHtml, wheelHtml, makeWheel, chipSelector, chipLabel, color } from '../roulette-ui.js';
+import { attachEmotes } from '../emotes.js';
 
 export default {
   id: 'liveroulette', name: 'Live Roulette', icon: '🌐', tag: 'MULTIPLAYER', live: true,
@@ -54,7 +55,7 @@ export default {
       const r = S();
       const bets = (r && r.bets) || [];
       $('#players', stage).innerHTML = `<div class="players-head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} at the table</b><span class="muted">${fmt(bets.reduce((a, b) => a + b.total, 0))} ${esc(ctx.cur)} on the table</span></div>
-        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}"><span>${esc(b.avatar)} <b>${esc(b.username)}</b> <em class="lvl">Lv ${b.level}</em></span><span>${fmt(b.total)}</span>
+        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}"><span>${ui.who(b, { level: true })}</span><span>${fmt(b.total)}</span>
           <span class="${b.payout === null ? 'muted' : b.payout > b.total ? 'win' : b.payout > 0 ? '' : 'loss'}">${b.payout === null ? '—' : b.payout ? '+' + fmt(b.payout) : 'lost'}</span></div>`).join('')
         : '<div class="muted" style="padding:8px 0">No bets yet this round.</div>'}`;
     }
@@ -141,6 +142,7 @@ export default {
         ui.celebrate(r);
       }),
     ];
+    offs.push(attachEmotes(controls, stage, ctx, 'liveroulette'));
     renderAll();
     const r0 = S();
     if (r0 && r0.phase === 'result') wheel.show(r0.number);

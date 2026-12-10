@@ -3,6 +3,7 @@ import { $, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import { live, liveState } from '../live.js';
 import { makeGraph } from '../crash-graph.js';
+import { attachEmotes } from '../emotes.js';
 
 export default {
   id: 'livecrash', name: 'Live Crash', icon: '🚀', tag: 'MULTIPLAYER', live: true,
@@ -39,7 +40,7 @@ export default {
       const total = bets.reduce((a, b) => a + b.bet, 0);
       $('#players', stage).innerHTML = `<div class="players-head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} this round</b><span class="muted">${fmt(total)} ${esc(ctx.cur)} wagered</span></div>
         ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}">
-          <span>${esc(b.avatar)} <b>${esc(b.username)}</b> <em class="lvl">Lv ${b.level}</em></span><span>${fmt(b.bet)}</span>
+          <span>${ui.who(b, { level: true })}</span><span>${fmt(b.bet)}</span>
           <span class="${b.cashedAt ? 'win' : c.phase === 'ended' ? 'loss' : 'muted'}">${b.cashedAt ? `${b.cashedAt.toFixed(2)}x · +${fmt(b.payout - b.bet)}` : c.phase === 'ended' ? 'busted' : '—'}</span></div>`).join('')
         : '<div class="muted" style="padding:8px 0">No bets yet. Be the first!</div>'}`;
     }
@@ -129,6 +130,7 @@ export default {
         ui.celebrate(r);
       }),
     ];
+    offs.push(attachEmotes(controls, stage, ctx, 'livecrash'));
     graph.resize();
     const onResize = () => graph.resize();
     window.addEventListener('resize', onResize);

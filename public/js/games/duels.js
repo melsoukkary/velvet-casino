@@ -2,6 +2,7 @@ import * as ui from '../ui.js';
 import { $, $$, html, esc, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
 import { live, liveState } from '../live.js';
+import { attachEmotes } from '../emotes.js';
 
 export default {
   id: 'duel', name: 'Coin Flip Duels', icon: '⚔️', tag: 'PVP', live: true,
@@ -46,8 +47,8 @@ export default {
       const forMe = (d) => d.to && d.to.toLowerCase() === me.toLowerCase();
       const sorted = [...open].sort((a, b) => forMe(b) - forMe(a));
       $('#open', stage).innerHTML = sorted.length ? sorted.map((d) => `<div class="duel-card ${d.username === me ? 'mine' : ''} ${forMe(d) ? 'for-me' : ''}">
-          <span class="av">${esc(d.avatar)}</span>
-          <div class="grow"><b>${esc(d.username)}</b> <em class="lvl">Lv ${d.level}</em>
+          <span class="av wav ${ui.frameClass(d.frame)}">${esc(d.avatar)}</span>
+          <div class="grow">${ui.who(d, { avatar: false, level: true })}
             ${d.to ? `<span class="private-tag">🔒 ${forMe(d) ? 'Challenge for you' : `For ${esc(d.to)}`}</span>` : ''}
             <br><small class="muted">picked ${d.side === 'heads' ? '👑 Heads' : '⭐ Tails'} · ${ui.timeAgo(d.created)}</small></div>
           <b class="gold">${fmt(d.bet)} ${esc(ctx.cur)}</b>
@@ -61,9 +62,9 @@ export default {
     function renderRecent() {
       const rec = liveState.duels.recent || [];
       $('#recent', stage).innerHTML = rec.length ? rec.map((r) => `<div class="duel-res">
-          <span class="${r.winner === r.creator.username ? 'win' : ''}">${esc(r.creator.avatar)} ${esc(r.creator.username)}</span>
+          <span class="${r.winner === r.creator.username ? 'duel-winner' : ''}">${ui.who(r.creator)}</span>
           <span class="muted">vs</span>
-          <span class="${r.winner === r.joiner.username ? 'win' : ''}">${esc(r.joiner.avatar)} ${esc(r.joiner.username)}</span>
+          <span class="${r.winner === r.joiner.username ? 'duel-winner' : ''}">${ui.who(r.joiner)}</span>
           <span class="muted">${r.result === 'heads' ? '👑' : '⭐'} · ${fmt(r.bet)} ${esc(ctx.cur)}</span></div>`).join('') : '<p class="muted">No duels played yet.</p>';
     }
     const renderAll = () => { renderOpen(); renderRecent(); };
@@ -121,6 +122,7 @@ export default {
       live.on('settle', (msg) => { if (msg.game === 'duel') pendingSettle = msg.result; }),
       live.on('hello', renderAll),
     ];
+    offs.push(attachEmotes(controls, stage, ctx, 'duel'));
     const tick = setInterval(renderOpen, 30000);
     renderAll();
     return () => { alive = false; clearInterval(tick); offs.forEach((f) => f()); };

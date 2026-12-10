@@ -1,0 +1,119 @@
+import * as ui from '../ui.js';
+import { $, html, esc } from '../ui.js';
+import { sound } from '../sound.js';
+
+export default {
+  id: 'scratch', name: 'Scratch Cards', icon: '🎟️', tag: 'UP TO 100x',
+  desc: 'Buy a card and scratch it off. Find three matching symbols to win.',
+  mount(view, ctx) {
+    const PRIZES = ctx.config.games.scratch;
+    const { controls, stage, banner } = ui.gameShell(view, this);
+    let res = null; // card waiting to be revealed
+    let revealed = true;
+
+    const bet = ui.betControl('scratch', ctx, { label: 'Card price' });
+    controls.append(bet.el);
+    controls.append(html(`<div>
+      <button class="btn btn-primary btn-block" id="buy">BUY CARD</button>
+      <button class="btn btn-block" id="all" style="margin-top:8px" disabled>✨ Reveal all</button>
+      <h3 style="margin-top:18px">Prizes</h3>
+      <table class="paytable">${PRIZES.map((p) => `<tr data-s="${esc(p.sym)}"><td>${p.sym} ${p.sym} ${p.sym}</td><td>${p.mult}x</td></tr>`).join('')}</table>
+      <p class="muted" style="font-size:.8rem">Drag across the silver coating to scratch. Each card can only win once.</p></div>`));
+    stage.append(html(`<div class="scratch-card" id="card">
+      <div class="scratch-title">✦ VELVET SCRATCH ✦</div>
+      <div class="scratch-area"><div class="scratch-grid" id="grid">${'<div class="sc-cell">?</div>'.repeat(9)}</div><canvas id="coat"></canvas></div>
+      <div class="scratch-foot muted" id="hint">Buy a card to start</div></div>`));
+
+    const buy = $('#buy', controls);
+    const all = $('#all', controls);
+    const grid = $('#grid', stage);
+    const canvas = $('#coat', stage);
+    const g = canvas.getContext('2d');
+    const hint = $('#hint', stage);
+
+    function coat() {
+      const r = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(r.width * dpr);
+      canvas.height = Math.round(r.height * dpr);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+      const grad = g.createLinearGradient(0, 0, r.width, r.height);
+      grad.addColorStop(0, '#9ca3af'); grad.addColorStop(0.5, '#e5e7eb'); grad.addColorStop(1, '#9ca3af');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, r.width, r.height);
+      g.fillStyle = 'rgba(80,80,90,.35)';
+      g.font = '800 15px system-ui';
+      g.textAlign = 'center';
+      for (let y = 30; y < r.height; y += 46) for (let x = (y / 46) % 2 ? 40 : 80; x < r.width; x += 120) g.fillText('SCRATCH ✦', x, y);
+      canvas.style.opacity = 1;
+      canvas.style.pointerEvents = 'auto';
+    }
+
+    let drawing = false, last = null, strokes = 0;
+    function scratchAt(x, y) {
+      g.globalCompositeOperation = 'destination-out';
+      g.lineWidth = 38; g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath();
+      if (last) g.moveTo(last.x, last.y); else g.moveTo(x - 0.1, y);
+      g.lineTo(x, y);
+      g.stroke();
+      last = { x, y };
+      if (++strokes % 6 === 0) { sound.scratch(); checkCleared(); }
+    }
+    function checkCleared() {
+      const d = g.getImageData(0, 0, canvas.width, canvas.height).data;
+      let clear = 0, n = 0;
+      for (let i = 3; i < d.length; i += 4 * 40) { n++; if (d[i] < 40) clear++; }
+      if (clear / n > 0.55) reveal();
+    }
+    const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    canvas.addEventListener('pointerdown', (e) => { if (revealed) return; drawing = true; last = null; canvas.setPointerCapture(e.pointerId); const p = pos(e); scratchAt(p.x, p.y); });
+    canvas.addEventListener('pointermove', (e) => { if (!drawing || revealed) return; const p = pos(e); scratchAt(p.x, p.y); });
+    canvas.addEventListener('pointerup', () => { drawing = false; last = null; if (!revealed) checkCleared(); });
+
+    function reveal() {
+      if (revealed || !res) return;
+      revealed = true;
+      canvas.style.opacity = 0;
+      canvas.style.pointerEvents = 'none';
+      all.disabled = true;
+      buy.disabled = false;
+      const cells = [...grid.children];
+      if (res.prize) {
+        cells.forEach((c, i) => { if (res.cells[i] === res.prize.sym) { c.classList.add('match'); c.style.animationDelay = `${i * 60}ms`; } else c.classList.add('dim'); });
+        const row = controls.querySelector(`tr[data-s="${CSS.escape(res.prize.sym)}"]`);
+        row && row.classList.add('hl');
+        setTimeout(() => row && row.classList.remove('hl'), 2500);
+        hint.innerHTML = `<b class="gold">3× ${res.prize.sym} · ${res.prize.mult}x!</b>`;
+      } else {
+        cells.forEach((c) => c.classList.add('dim'));
+        hint.textContent = 'No match this time';
+      }
+      ui.showBanner(banner, res, ctx.cur, res.prize ? `3× ${res.prize.sym}` : 'No match');
+      ctx.settle(res);
+    }
+
+    buy.addEventListener('click', async () => {
+      if (!revealed) return;
+      buy.disabled = true;
+      const r = await ctx.play('scratch', 'buy', { bet: bet.get() }).catch(() => null);
+      if (!r) { buy.disabled = false; return; }
+      res = r;
+      revealed = false;
+      grid.innerHTML = r.cells.map((s) => `<div class="sc-cell">${s}</div>`).join('');
+      $('#card', stage).classList.remove('deal'); void stage.offsetWidth; $('#card', stage).classList.add('deal');
+      coat();
+      sound.card();
+      all.disabled = false;
+      hint.textContent = 'Scratch the card! (or tap Reveal all)';
+    });
+    all.addEventListener('click', () => { sound.flip(); reveal(); });
+
+    requestAnimationFrame(coat);
+    const onResize = () => { if (!revealed) return; coat(); canvas.style.opacity = res ? 0 : 1; };
+    window.addEventListener('resize', onResize);
+    // Leaving mid-card: the result is already decided server-side, so settle it now.
+    return () => { window.removeEventListener('resize', onResize); if (!revealed && res) { revealed = true; ctx.settle(res, { effects: false }); } };
+  },
+};
