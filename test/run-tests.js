@@ -103,6 +103,65 @@ function rtp(game, action, body, n) {
     assert.throws(() => engine.handle(u, 'dice', 'roll', { bet: 1e15, target: 50 }));
     assert.throws(() => engine.handle(u, 'dice', '__proto__', {}));
   });
+  await test('keno ≈ 97% (exact paytable maths + simulation)', () => {
+    const { KENO } = createEngine._test;
+    const Cn = (n, k) => { if (k < 0 || k > n) return 0; let r = 1; for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1); return r; };
+    for (let k = 1; k <= 10; k++) {
+      let r = 0;
+      KENO[k].forEach((m, h) => (r += (m * Cn(10, h) * Cn(30, k - h)) / Cn(40, k)));
+      assert.ok(r > 0.95 && r < 0.99, `picks ${k}: ${r}`);
+    }
+    const r = rtp('keno', 'play', { bet: 100, picks: [1, 2, 3, 4, 5] }, 100000);
+    assert.ok(r > 0.9 && r < 1.05, r);
+  });
+  await test('limbo ≈ 99%', () => { const r = rtp('limbo', 'play', { bet: 100, target: 2 }, 200000); assert.ok(r > 0.96 && r < 1.02, r); });
+  await test('wheel RTP per risk', () => {
+    const { WHEEL } = createEngine._test;
+    for (const k of ['low', 'medium', 'high']) { assert.strictEqual(WHEEL[k].length, 30); const r = WHEEL[k].reduce((a, b) => a + b, 0) / 30; assert.ok(r > 0.95 && r < 0.99, k + ' ' + r); }
+  });
+  await test('hi-lo and tower full rounds', () => {
+    const u = fakeUser(1e7);
+    for (let i = 0; i < 20000; i++) {
+      let s = engine.handle(u, 'hilo', 'start', { bet: 10 });
+      for (let g = 0; g < 3 && s.state === 'playing'; g++) s = engine.handle(u, 'hilo', 'guess', { dir: s.card.r <= 7 ? 'higher' : 'lower' });
+      if (s.state === 'playing') engine.handle(u, 'hilo', 'cashout', {});
+    }
+    const hiloRtp = u.stats.perGame.hilo.won / u.stats.perGame.hilo.wagered;
+    assert.ok(hiloRtp > 0.93 && hiloRtp < 1.03, 'hilo ' + hiloRtp);
+    for (let i = 0; i < 20000; i++) {
+      let s = engine.handle(u, 'tower', 'start', { bet: 10, mode: 'medium' });
+      for (let l = 0; l < 2 && s.state === 'playing'; l++) s = engine.handle(u, 'tower', 'pick', { col: l % 3 });
+      if (s.state === 'playing') engine.handle(u, 'tower', 'cashout', {});
+    }
+    const towerRtp = u.stats.perGame.tower.won / u.stats.perGame.tower.wagered;
+    assert.ok(towerRtp > 0.95 && towerRtp < 1.03, 'tower ' + towerRtp);
+    assert.strictEqual(u.balance, 1e7 - u.stats.wagered + u.stats.won);
+  });
+  await test('tasks + XP: progress, completion, claim, bonus', () => {
+    const tasks = require('../server/tasks');
+    const u = { ...fakeUser(0), xp: 0, level: 1, tasks: null };
+    tasks.ensure(u);
+    u.tasks.daily = [
+      { kind: 'rounds', target: 3, progress: 0, reward: 100, claimed: false, done: false, text: '' },
+      { kind: 'wins', target: 1, progress: 0, reward: 200, claimed: false, done: false, text: '' },
+      { kind: 'bigwin', threshold: 50, target: 1, progress: 0, reward: 300, claimed: false, done: false, text: '' },
+    ];
+    let done = [];
+    for (let i = 0; i < 3; i++) done = done.concat(tasks.track(u, { game: 'dice', bet: 10, payout: i === 2 ? 100 : 0, mult: 10 }).tasksCompleted);
+    assert.strictEqual(done.length, 3);
+    assert.throws(() => tasks.claim(u, 'daily', 'bonus'));
+    for (let i = 0; i < 3; i++) tasks.claim(u, 'daily', i);
+    assert.strictEqual(u.balance, 600 + (u.level > 1 ? 500 : 0));
+    assert.throws(() => tasks.claim(u, 'daily', 0));
+    assert.strictEqual(tasks.claim(u, 'daily', 'bonus'), 1000);
+    const v = tasks.view(u);
+    assert.strictEqual(v.weekly.length, 3);
+    // XP: 100 XP to reach level 2 (+500 VB)
+    const u2 = { ...fakeUser(0), xp: 0, level: 1, tasks: null };
+    for (let i = 0; i < 10; i++) tasks.track(u2, { game: 'dice', bet: 0, payout: 0, mult: 0 });
+    assert.strictEqual(u2.level, 2);
+    assert.strictEqual(u2.balance, 500);
+  });
   await test('achievements grant once with reward', () => {
     const u = fakeUser(100);
     const got = achievements.check(u, { bet: 10, payout: 20, mult: 2 });
@@ -178,9 +237,197 @@ function rtp(game, action, body, n) {
       assert.ok(h.data.history.length >= 10);
       const me = (await call('GET', '/api/me')).data.user;
       assert.ok(me.stats.rounds >= 10);
-      assert.strictEqual(me.balance, 11000 - me.stats.wagered + me.stats.won + Object.keys(me.achievements).reduce((a, id) => a + achievements.DEFS.find((d) => d.id === id).reward, 0));
+      const levelRewards = Array.from({ length: me.level - 1 }, (_, i) => Math.min(5000, 250 * (i + 2))).reduce((a, b) => a + b, 0);
+      assert.strictEqual(me.balance, 11000 - me.stats.wagered + me.stats.won + levelRewards + Object.keys(me.achievements).reduce((a, id) => a + achievements.DEFS.find((d) => d.id === id).reward, 0));
       const lb = await call('GET', '/api/leaderboard?type=balance');
       assert.strictEqual(lb.data.rows[0].username, 'Tester_1');
+    });
+    await test('new solo games over HTTP', async () => {
+      const g = async (game, action, body) => { const r = await call('POST', `/api/game/${game}/${action}`, body); assert.strictEqual(r.status, 200, `${game}/${action}: ${JSON.stringify(r.data)}`); return r.data; };
+      const k = await g('keno', 'play', { bet: 10, picks: [3, 7, 11, 22, 40] });
+      assert.strictEqual(k.drawn.length, 10);
+      assert.strictEqual((await call('POST', '/api/game/keno/play', { bet: 10, picks: [1, 1] })).status, 400);
+      await g('limbo', 'play', { bet: 10, target: 1.5 });
+      await g('wheel', 'spin', { bet: 10, risk: 'high' });
+      let h = await g('hilo', 'start', { bet: 10 });
+      h = await g('hilo', 'guess', { dir: 'skip' });
+      h = await g('hilo', 'guess', { dir: h.card.r <= 7 ? 'higher' : 'lower' });
+      if (h.state === 'playing') h = await g('hilo', 'cashout', {});
+      assert.ok(h.done);
+      let t = await g('tower', 'start', { bet: 10, mode: 'easy' });
+      t = await g('tower', 'pick', { col: 0 });
+      if (t.state === 'playing') t = await g('tower', 'cashout', {});
+      assert.ok(t.done);
+    });
+    await test('tasks endpoint', async () => {
+      const t = await call('GET', '/api/tasks');
+      assert.strictEqual(t.status, 200);
+      assert.strictEqual(t.data.daily.length, 3);
+      assert.ok(t.data.daily.every((x) => x.text && x.reward > 0));
+      assert.ok(t.data.level >= 1);
+    });
+    await test('live: SSE stream, duel between two players, crash bet', async () => {
+      const cookieA = cookie;
+      // second player
+      cookie = '';
+      assert.strictEqual((await call('POST', '/api/register', { username: 'Player_B', password: 'password123', birthYear: 2007, acceptTerms: true })).status, 200);
+      const cookieB = cookie;
+      // open an event stream for A
+      const events = [];
+      const ctrl = new AbortController();
+      const stream = await fetch(base + '/api/live/stream', { headers: { Cookie: cookieA }, signal: ctrl.signal });
+      assert.strictEqual(stream.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+      (async () => {
+        const reader = stream.body.getReader();
+        let buf = '';
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += Buffer.from(value).toString();
+            let i;
+            while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const line = chunk.split('\n').find((l) => l.startsWith('data: ')); if (line) events.push(JSON.parse(line.slice(6))); }
+          }
+        } catch { /* aborted */ }
+      })();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.strictEqual(events[0].type, 'hello');
+      // A creates a duel, B joins it
+      cookie = cookieA;
+      const before = (await call('GET', '/api/me')).data.user.balance;
+      assert.strictEqual((await call('POST', '/api/live/duel/create', { bet: 100, side: 'heads' })).status, 200);
+      const list = (await call('GET', '/api/me')) && events.filter((e) => e.type === 'duels' && e.ev === 'list').pop();
+      const id = list.open[0].id;
+      assert.strictEqual((await call('POST', '/api/live/duel/join', { id })).status, 400); // can't join own
+      cookie = cookieB;
+      const bBefore = (await call('GET', '/api/me')).data.user.balance;
+      const j = await call('POST', '/api/live/duel/join', { id });
+      assert.strictEqual(j.status, 200, JSON.stringify(j.data));
+      await new Promise((r) => setTimeout(r, 300));
+      const settleA = events.find((e) => e.type === 'settle' && e.game === 'duel');
+      assert.ok(settleA, 'A received a settle event');
+      cookie = cookieA;
+      const after = (await call('GET', '/api/me')).data.user.balance;
+      cookie = cookieB;
+      const bAfter = (await call('GET', '/api/me')).data.user.balance;
+      // Pot of 200 pays 196 to the winner (plus any achievement/level rewards).
+      assert.ok(after - before === 96 || after - before === -100 || after - before > 96, `A delta ${after - before}`);
+      assert.ok(bAfter - bBefore === 96 || bAfter - bBefore === -100 || bAfter - bBefore > 96, `B delta ${bAfter - bBefore}`);
+      // Live crash: bet during the betting phase and get settled when the round ends.
+      cookie = cookieA;
+      let placed = false;
+      for (let tries = 0; tries < 60 && !placed; tries++) {
+        const r = await call('POST', '/api/live/crash/bet', { bet: 10, autoCashout: 1.01 });
+        if (r.status === 200) placed = true; else await new Promise((res) => setTimeout(res, 500));
+      }
+      assert.ok(placed, 'placed a live crash bet');
+      for (let w = 0; w < 60 && !events.some((e) => e.type === 'settle' && e.game === 'livecrash'); w++) await new Promise((r) => setTimeout(r, 500));
+      assert.ok(events.some((e) => e.type === 'settle' && e.game === 'livecrash'), 'live crash round settled');
+      // Live roulette accepts bets during its betting window.
+      let rb = null;
+      for (let tries = 0; tries < 60; tries++) { rb = await call('POST', '/api/live/roulette/bet', { bets: [{ type: 'red', amount: 10 }] }); if (rb.status === 200) break; await new Promise((res) => setTimeout(res, 500)); }
+      assert.strictEqual(rb.status, 200, JSON.stringify(rb.data));
+      ctrl.abort();
+    });
+    await test('friends: requests, invites, private duels', async () => {
+      const savedCookie = cookie;
+      const as = async (who, ...args) => { cookie = who; return call(...args); };
+      const reg = async (name) => { cookie = ''; const r = await call('POST', '/api/register', { username: name, password: 'password123', birthYear: 2006, acceptTerms: true }); assert.strictEqual(r.status, 200, JSON.stringify(r.data)); return cookie; };
+      const C = await reg('Friend_C');
+      const D = await reg('Friend_D');
+      const E = await reg('Stranger_E');
+      const streams = [];
+      const listen = async (who) => {
+        const events = [];
+        const ctrl = new AbortController();
+        const s = await fetch(base + '/api/live/stream', { headers: { Cookie: who }, signal: ctrl.signal });
+        (async () => {
+          const reader = s.body.getReader();
+          let buf = '';
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += Buffer.from(value).toString();
+              let i;
+              while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const line = chunk.split('\n').find((l) => l.startsWith('data: ')); if (line) events.push(JSON.parse(line.slice(6))); }
+            }
+          } catch { /* aborted */ }
+        })();
+        streams.push(ctrl);
+        return events;
+      };
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const evD = await listen(D);
+      const evE = await listen(E);
+      await wait(300);
+      try {
+        // Requests
+        assert.strictEqual((await as(C, 'POST', '/api/friends/request', { username: 'friend_c' })).status, 400); // self
+        assert.strictEqual((await as(C, 'POST', '/api/friends/request', { username: 'nobody_here' })).status, 404);
+        const r1 = await as(C, 'POST', '/api/friends/request', { username: 'friend_d' });
+        assert.strictEqual(r1.status, 200, JSON.stringify(r1.data));
+        assert.strictEqual(r1.data.status, 'sent');
+        assert.deepStrictEqual(r1.data.outgoing.map((f) => f.username), ['Friend_D']);
+        assert.strictEqual((await as(C, 'POST', '/api/friends/request', { username: 'Friend_D' })).status, 400); // duplicate
+        await wait(200);
+        assert.ok(evD.some((e) => e.type === 'friends' && e.ev === 'request' && e.from.username === 'Friend_C'), 'D notified of request');
+        assert.strictEqual((await as(D, 'GET', '/api/me')).data.user.friendRequests, 1);
+        // Private duel before being friends is refused
+        assert.strictEqual((await as(C, 'POST', '/api/live/duel/create', { bet: 50, side: 'heads', to: 'Friend_D' })).status, 400);
+        // Accept
+        const a = await as(D, 'POST', '/api/friends/accept', { username: 'Friend_C' });
+        assert.strictEqual(a.status, 200, JSON.stringify(a.data));
+        assert.deepStrictEqual(a.data.friends.map((f) => f.username), ['Friend_C']);
+        assert.strictEqual(a.data.incoming.length, 0);
+        const lc = (await as(C, 'GET', '/api/friends')).data;
+        assert.strictEqual(lc.friends.length, 1);
+        assert.strictEqual(lc.friends[0].online, true); // D has a stream open
+        assert.strictEqual(lc.outgoing.length, 0);
+        // Invites
+        assert.strictEqual((await as(C, 'POST', '/api/friends/invite', { username: 'Friend_D', game: 'livecrash' })).status, 200);
+        await wait(200);
+        assert.ok(evD.some((e) => e.type === 'invite' && e.game === 'livecrash' && e.from.username === 'Friend_C'), 'D got the invite');
+        assert.strictEqual((await as(C, 'POST', '/api/friends/invite', { username: 'Friend_D', game: 'livecrash' })).status, 400); // cooldown
+        assert.strictEqual((await as(C, 'POST', '/api/friends/invite', { username: 'Stranger_E', game: 'livecrash' })).status, 400); // not a friend
+        assert.strictEqual((await as(D, 'POST', '/api/friends/invite', { username: 'Friend_C', game: 'livecrash' })).status, 400); // C offline (no stream)
+        // Private duel: hidden from strangers, can be declined (refund) or accepted
+        const cStart = (await as(C, 'GET', '/api/me')).data.user.balance;
+        const pd = await as(C, 'POST', '/api/live/duel/create', { bet: 50, side: 'heads', to: 'Friend_D' });
+        assert.strictEqual(pd.status, 200, JSON.stringify(pd.data));
+        await wait(200);
+        assert.ok(evD.some((e) => e.type === 'invite' && e.game === 'duel' && e.duel.id === pd.data.id), 'D got the challenge');
+        const dList = evD.filter((e) => e.type === 'duels' && e.ev === 'list').pop();
+        assert.ok(dList.open.some((d) => d.id === pd.data.id && d.to === 'Friend_D'), 'D sees the challenge');
+        const eList = evE.filter((e) => e.type === 'duels' && e.ev === 'list').pop();
+        assert.ok(!eList.open.some((d) => d.id === pd.data.id), 'stranger does not see it');
+        assert.strictEqual((await as(E, 'POST', '/api/live/duel/join', { id: pd.data.id })).status, 400);
+        assert.strictEqual((await as(E, 'POST', '/api/live/duel/decline', { id: pd.data.id })).status, 400);
+        assert.strictEqual((await as(D, 'POST', '/api/live/duel/decline', { id: pd.data.id })).status, 200);
+        assert.strictEqual((await as(C, 'GET', '/api/me')).data.user.balance, cStart, 'C refunded after decline');
+        const pd2 = await as(C, 'POST', '/api/live/duel/create', { bet: 50, side: 'tails', to: 'friend_d' });
+        assert.strictEqual(pd2.status, 200);
+        const j = await as(D, 'POST', '/api/live/duel/join', { id: pd2.data.id });
+        assert.strictEqual(j.status, 200, JSON.stringify(j.data));
+        assert.ok(['Friend_C', 'Friend_D'].includes(j.data.duel.winner));
+        // Remove
+        assert.strictEqual((await as(C, 'POST', '/api/friends/remove', { username: 'Friend_D' })).status, 200);
+        assert.strictEqual((await as(D, 'GET', '/api/friends')).data.friends.length, 0);
+        // Decline + cancel paths
+        await as(E, 'POST', '/api/friends/request', { username: 'Friend_C' });
+        assert.strictEqual((await as(C, 'POST', '/api/friends/decline', { username: 'Stranger_E' })).data.incoming.length, 0);
+        assert.strictEqual((await as(E, 'GET', '/api/friends')).data.outgoing.length, 0);
+        await as(E, 'POST', '/api/friends/request', { username: 'Friend_D' });
+        assert.strictEqual((await as(E, 'POST', '/api/friends/cancel', { username: 'Friend_D' })).data.outgoing.length, 0);
+        assert.strictEqual((await as(D, 'GET', '/api/me')).data.user.friendRequests, 0);
+        // Mutual requests become a friendship automatically
+        await as(E, 'POST', '/api/friends/request', { username: 'Friend_D' });
+        const mutual = await as(D, 'POST', '/api/friends/request', { username: 'Stranger_E' });
+        assert.strictEqual(mutual.data.status, 'friends');
+      } finally {
+        streams.forEach((c) => c.abort());
+        cookie = savedCookie;
+      }
     });
     await test('logout and login with wrong/right password', async () => {
       await call('POST', '/api/logout');
@@ -221,7 +468,7 @@ function rtp(game, action, body, n) {
     try {
       let p = await startServer();
       assert.strictEqual((await post('/api/register', { username: 'cloud_user', password: 'password123', birthYear: 2008, acceptTerms: true })).status, 200);
-      await new Promise((r) => setTimeout(r, 2200)); // wait for debounced save
+      await new Promise((r) => setTimeout(r, 5000)); // wait for debounced save
       p.kill();
       assert.ok(kv['velvet-casino-db'], 'data was written to Upstash');
       assert.strictEqual(auth, 'Bearer test-token');
