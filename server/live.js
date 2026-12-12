@@ -67,6 +67,18 @@ function createLive({ db, engine, cfg }) {
     req.on('close', () => { clients.delete(c); presenceChanged(); });
   }
   setInterval(() => { for (const c of clients) { try { c.res.write(': ping\n\n'); } catch { /* ignore */ } } }, 20000).unref();
+  // Banned: tell the player, cash out any poker chips, and close their live connections.
+  function kick(key, msg) {
+    const u = userOf(key);
+    if (u) { try { actions['poker/leave'](u, key, {}); } catch { /* not seated */ } }
+    for (const c of [...clients]) {
+      if (c.key !== key) continue;
+      write(c, msg);
+      clients.delete(c);
+      try { c.res.end(); } catch { /* ignore */ }
+    }
+    presenceChanged();
+  }
 
   // Settle a round for a user and push the result to their open tabs.
   function settle(key, game, bet, payout, details, ev = {}) {
@@ -365,7 +377,7 @@ function createLive({ db, engine, cfg }) {
 
   setInterval(() => { const now = Date.now(); for (const [k, t] of lastEmote) if (now - t > 60000) lastEmote.delete(k); }, 60000).unref();
 
-  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, broadcast, EMOTES, sports, poker, horses };
+  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, broadcast, kick, EMOTES, sports, poker, horses };
 }
 
 module.exports = createLive;

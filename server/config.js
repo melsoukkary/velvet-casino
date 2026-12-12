@@ -31,6 +31,9 @@ module.exports = {
   // No daily caps: send as much of your own balance as you like.
   giftMin: 1,
 
+  // Accounts that can open the Admin panel (ban / unban). Comma-separated usernames.
+  admins: (process.env.ADMIN_USERS || 'momoney').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+
   minAge: 13,
   sessionDays: 30,
 
