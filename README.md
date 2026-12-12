@@ -8,8 +8,9 @@ No real money, no purchases, no withdrawals, no prizes, and no payment processor
 - **Friends:** add players by username, accept or decline requests, see who's online, challenge a friend to a private coin flip duel, or invite them to any live table (they get a pop-up to join)
 - **Profiles & shop:** public player profiles (stats, favourite game, achievements, add/challenge buttons) and a cosmetics shop where VB buys avatar frames (some animated), name colours and rare avatars. Cosmetics show up everywhere your name does.
 - **Animations:** card dealing and flipping, flying chips, a full-screen BIG / MEGA / LEGENDARY WIN moment with a coin shower for 10x+ wins, animated lobby cards and page transitions (all disabled with "reduce motion")
-- **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks, plus repeatable Quick Quests (up to 30 claims a day; a new quest appears after each claim), a free Bonus Wheel every 3 hours (250–10,000 VB), all on the Rewards page
-- **Gifting:** send VB to other players from their profile or the Friends page (level 2+, 10 VB minimum, 25,000 sent / 50,000 received per day). VB stays play money.
+- **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks, plus unlimited Quick Quests (500–900 VB each; a new quest appears after each claim and every 10th claim in a day pays a +2,500 streak bonus), a free Bonus Wheel every 3 hours (250–10,000 VB), all on the Rewards page
+- **Progressive Jackpot:** one sitewide pot (starts at 25,000 VB) shown in the nav bar and lobby. Every round of 10+ VB on any game adds 1% of the bet (paid by the house, not taken from you) and has a bet-sized chance (bet ÷ 400,000) to win the whole pot. Wins are announced to everyone online.
+- **Gifting:** send any amount of VB to other players from their profile or the Friends page, with no daily limits. VB stays play money.
 - **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards (balance, wins, level and more), game history, per-game statistics, 21 achievements with VB rewards, synthesized sound effects and animations
 - **Responsible design:** fictional-currency notices on every page, 13+ age check at sign-up (birth year is checked, never stored), a required "this is fictional" confirmation, optional break reminders showing play time and session result, no purchase flow anywhere
 - **Zero dependencies:** plain Node.js (18+) server plus vanilla HTML/CSS/JS. No `npm install` and no build step. The whole thing is about 150 KB.
@@ -169,6 +170,7 @@ server/tables.js       Live Blackjack shared table
 server/poker.js        Poker Room: player-vs-player Texas Hold'em tables
 server/horses.js       Horse Racing
 server/sports.js       Sportsbook (real games via a public scoreboard feed)
+server/jackpot.js      Progressive Jackpot
 server/friends.js      Friends list, requests, game invites
 server/shop.js         Cosmetics shop (frames, name colours, rare avatars)
 server/store.js        Atomic JSON-file or Upstash Redis storage

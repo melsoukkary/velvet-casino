@@ -16,15 +16,24 @@ const tasks = require('./server/tasks');
 const createLive = require('./server/live');
 const createFriends = require('./server/friends');
 const shop = require('./server/shop');
+const createJackpot = require('./server/jackpot');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
 let live = null; // created after the database loads
+const jackpot = createJackpot({
+  db,
+  noWins: !!process.env.NO_JACKPOT_WINS, // tests only: keeps balances predictable
+  onWin: (win) => { if (live) live.broadcast({ type: 'jackpotwin', win }); },
+  onPool: (pool) => { if (live) live.broadcast({ type: 'jackpot', pool }); },
+});
 const engine = createEngine(CONFIG, achievements, {
   // Runs after every finished round, solo or live.
   onFinish(user, ev) {
     if (ev.duelWin) user.stats.duelWins = (user.stats.duelWins || 0) + 1;
     const extra = tasks.track(user, ev);
+    const jp = jackpot.onRound(user, ev);
+    if (jp) extra.jackpot = jp;
     if (live) live.onRound(user, ev);
     return extra;
   },
@@ -234,7 +243,7 @@ function publicUser(u) {
     friendRequests: friends.pendingCount(u),
     cosmetics: shop.view(u),
     bonusWheel: bonusWheelInfo(u),
-    gifts: { sentToday: giftDay(u).sent, maxPerDay: CONFIG.giftMaxPerDay, min: CONFIG.giftMin, minLevel: CONFIG.giftMinLevel },
+    gifts: { sentToday: giftDay(u).sent, receivedToday: giftDay(u).received, min: CONFIG.giftMin },
   };
 }
 
@@ -421,6 +430,9 @@ route('POST', '/api/refill', (req, res, body, ctx) => {
   return { reward: CONFIG.refillAmount, user: publicUser(u) };
 }, { auth: true });
 
+// Progressive Jackpot: current pool and recent winners.
+route('GET', '/api/jackpot', () => jackpot.info());
+
 // Free Bonus Wheel: one spin every few hours, any balance.
 route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
   const u = ctx.user;
@@ -442,18 +454,15 @@ route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
 // Send VB to another player (play money only).
 route('POST', '/api/gift', (req, res, body, ctx) => {
   const u = ctx.user;
-  rateLimit('gift:' + u.username, 10, 60000);
+  rateLimit('gift:' + u.username, 30, 60000); // only stops click-spam; there's no limit on amounts
   const name = String(body.username || '').trim().toLowerCase();
   const to = /^[a-z0-9_]{3,16}$/.test(name) ? db.data.users[name] : null;
   if (!to) throw new HttpError(404, 'No player with that username.');
   if (to === u) throw new HttpError(400, "You can't send VB to yourself.");
   const amount = Math.floor(Number(body.amount));
   if (!Number.isFinite(amount) || amount < CONFIG.giftMin) throw new HttpError(400, `The smallest gift is ${CONFIG.giftMin} VB.`);
-  if ((u.level || 1) < CONFIG.giftMinLevel) throw new HttpError(403, `Reach level ${CONFIG.giftMinLevel} to send VB (play a few rounds first).`);
   if (amount > u.balance) throw new HttpError(400, `Not enough ${CONFIG.currencyName}.`);
   const g = giftDay(u), tg = giftDay(to);
-  if (g.sent + amount > CONFIG.giftMaxPerDay) throw new HttpError(400, `You can send up to ${CONFIG.giftMaxPerDay.toLocaleString()} VB per day (${(CONFIG.giftMaxPerDay - g.sent).toLocaleString()} left today).`);
-  if (tg.received + amount > CONFIG.giftReceiveMaxPerDay) throw new HttpError(400, `${to.username} can't receive that much more today. Try a smaller amount.`);
   u.balance -= amount;
   to.balance += amount;
   g.sent += amount;
