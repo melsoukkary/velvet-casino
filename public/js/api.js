@@ -14,7 +14,11 @@ async function request(method, url, body) {
   }
   let data = {};
   try { data = await res.json(); } catch { /* empty */ }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
+  if (!res.ok) {
+    // A banned account: let the app show the "banned" screen wherever this happened.
+    if (data.banned) window.dispatchEvent(new CustomEvent('vc:banned', { detail: data.banned }));
+    throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
+  }
   return data;
 }
 

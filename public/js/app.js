@@ -34,12 +34,13 @@ import { renderRewards } from './rewards.js';
 import { renderFriends } from './friends.js';
 import { renderShop } from './shop.js';
 import { renderPlayer } from './player.js';
+import { renderAdmin } from './admin.js';
 
 const GAMES = [chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
 const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 // History rows that aren't games.
-const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT' };
+const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT', cashback: 'VIP Cashback' };
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -94,6 +95,16 @@ function showProgress(res) {
       });
     }, 900);
   }
+  if (res.vipUp) {
+    const v = res.vipUp;
+    if (state.user.vip) state.user.vip.tier = { id: v.id, name: v.name, icon: v.icon, cashback: v.cashback };
+    updateLevelChip();
+    setTimeout(() => {
+      sound.bigWin();
+      ui.confetti(160);
+      ui.toast(`<b>VIP ${esc(v.name)} unlocked!</b><br><span class="muted">${v.bonus ? `+${fmt(v.bonus)} ${esc(state.config.currencyShort)} bonus · ` : ''}${Math.round(v.cashback * 100)}% cashback on losses</span>`, { icon: v.icon, type: 'gold', ms: 7000 });
+    }, 600);
+  }
   if (res.levelUp) {
     state.user.level = res.levelUp.level;
     sound.bigWin();
@@ -107,12 +118,42 @@ function showProgress(res) {
   }
   if (res.tasksCompleted && res.tasksCompleted.length) updateRewardsDot();
 }
-const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.jackpot || 0);
+const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.jackpot || 0) + (res.vipUp ? res.vipUp.bonus : 0);
 
 function updateLevelChip() {
   const el = $('#level-chip');
-  if (el && state.user) el.textContent = 'Lv ' + (state.user.level || 1);
+  if (el && state.user) {
+    const t = state.user.vip?.tier;
+    el.textContent = (t ? t.icon + ' ' : '') + 'Lv ' + (state.user.level || 1);
+    el.title = t ? `VIP ${t.name} · level ${state.user.level || 1}` : 'Your level';
+  }
+  const a = $('#admin-link');
+  if (a) a.hidden = !state.user?.isAdmin;
 }
+
+// ------------------------------ Banned screen --------------------------------
+let bannedShown = false;
+function showBanned(ban) {
+  if (bannedShown || !ban) return;
+  bannedShown = true;
+  live.disconnect();
+  if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
+  $('#nav').hidden = true;
+  const until = ban.until === null ? 'This ban is <b>permanent</b>.' : `It ends <b>${new Date(ban.until).toLocaleString()}</b> (in ${ui.countdown(ban.until)}).`;
+  view.innerHTML = '';
+  const el = html(`<div class="banned-screen panel"><div class="big">⛔</div><h1>Account banned</h1>
+    <p>${until}</p><p class="banned-reason"><span class="muted">Reason</span><br>${esc(ban.reason || 'No reason given')}</p>
+    <p class="muted" style="font-size:.85rem">Banned by ${esc(ban.by || 'an admin')}${ban.at ? ' · ' + ui.timeAgo(ban.at) : ''}</p>
+    <button class="btn" id="ban-out">Back to login</button></div>`);
+  view.append(el);
+  $('#ban-out', el).addEventListener('click', async () => {
+    try { await api.post('/api/logout'); } catch { /* ignore */ }
+    bannedShown = false; state.user = null;
+    location.hash = '#/'; render();
+  });
+}
+window.addEventListener('vc:banned', (e) => { if (state.user) showBanned(e.detail); });
+live.on('banned', (msg) => showBanned(msg.ban));
 function updateRewardsDot() {
   const dot = $('#rewards-dot');
   if (dot) dot.hidden = !state.user?.tasksClaimable;
@@ -585,7 +626,7 @@ async function renderLeaderboard(root, type = 'balance') {
     $('.lb-rank', el).textContent = `Your rank: #${data.myRank} of ${data.players}`;
     $('.table-wrap', el).innerHTML = `<table class="table"><thead><tr><th>#</th><th>Player</th><th style="text-align:right">${types[type]}</th></tr></thead><tbody>
       ${data.rows.map((r, i) => `<tr class="${r.username === data.me ? 'me' : ''}"><td><span class="rank r${i + 1}">${i + 1}</span></td>
-        <td>${ui.who(r)}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
+        <td>${ui.who(r)}${r.vip ? ` <span class="vip-badge vip-${esc(r.vip.id)}" title="VIP ${esc(r.vip.name)}">${r.vip.icon}</span>` : ''}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
         <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? '⭐ ' : ''}${fmt(r.value)}</td></tr>`).join('')}
       </tbody></table>`;
   } catch (e) { $('.table-wrap', el).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
@@ -601,7 +642,7 @@ async function renderProfile(root, tab = 'stats') {
     <div class="panel profile-head">
       <div class="big-avatar ${ui.frameClass(u.cosmetics?.frame)}">${esc(u.avatar)}</div>
       <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
-        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · 🔥 ${u.daily.streak}-day streak</div></div>
+        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · 🔥 ${u.daily.streak}-day streak${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
       <div class="balance" style="min-width:auto"><span class="coin">${esc(cfg.currencyShort)}</span><span class="amount">${fmt(u.balance)}</span></div>
     </div>
     <div class="tabs" style="margin-top:16px">
@@ -709,7 +750,8 @@ async function renderProfile(root, tab = 'stats') {
 
 // -------------------------------- Router -------------------------------------
 async function render() {
-  if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
+  if (bannedShown) return;
+  if (state.cleanup){ try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
   view.innerHTML = '';
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
   if (!state.user) { live.disconnect(); return renderAuth(); }
@@ -737,6 +779,7 @@ async function render() {
   const root = html('<div></div>');
   view.append(root);
   if (page === 'leaderboard') return renderLeaderboard(root);
+  if (page === 'admin') return renderAdmin(root, { state });
   if (page === 'profile') return renderProfile(root, parts[1] || 'stats');
   const pageCtx = () => ({ ...makeCtx(), setBalance, showUnlocked, sendGift });
   if (page === 'shop') return renderShop(root, { state, setBalance, showUnlocked, onChange: updateNavAvatar });
@@ -784,7 +827,10 @@ async function boot() {
   try {
     state.user = (await api.get('/api/me')).user;
     setBalance(state.user.balance, false);
-  } catch { state.user = null; }
+  } catch (e) {
+    state.user = null;
+    if (e.data?.banned) { window.addEventListener('hashchange', render); return showBanned(e.data.banned); }
+  }
   window.addEventListener('hashchange', render);
   render();
   if (state.user?.daily.available) setTimeout(() => ui.toast('Your daily reward is ready! Tap 🎁 to claim.', { icon: '🎁', type: 'gold', ms: 5000 }), 800);

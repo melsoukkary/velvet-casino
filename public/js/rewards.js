@@ -12,7 +12,9 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   root.innerHTML = '<div class="spinner"></div>';
   let data;
   try {
-    data = await api.get('/api/tasks');
+    let me;
+    [data, me] = await Promise.all([api.get('/api/tasks'), api.get('/api/me').catch(() => null)]);
+    if (me) state.user = me.user;
   } catch (e) {
     root.innerHTML = `<div class="panel"><p class="loss">${esc(e.message)}</p></div>`;
     return;
@@ -37,6 +39,19 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
 
   const u = state.user;
   const wheelVals = state.config.bonusWheel;
+  const vip = u.vip;
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const vipPanel = vip ? `<div class="panel vip-card vip-${esc(vip.tier.id)}" style="margin-top:18px">
+      <div class="vip-tier"><div class="vip-icon">${vip.tier.icon}</div><div><div class="muted" style="font-size:.75rem;letter-spacing:.12em">VIP TIER</div>
+        <h2 style="margin:0">${esc(vip.tier.name)}</h2><div class="muted" style="font-size:.85rem"><b class="win">${pct(vip.tier.cashback)}</b> cashback on every losing round</div></div></div>
+      <div class="vip-progress grow">${vip.next
+        ? `<div class="muted" style="font-size:.85rem">${fmt(vip.wagered)} / ${fmt(vip.next.min)} wagered → ${vip.next.icon} <b>${esc(vip.next.name)}</b> (${pct(vip.next.cashback)} cashback + <b class="gold">${fmt(vip.next.bonus)} ${esc(cur)}</b> bonus)</div>
+           <div class="xpbar big"><i style="width:${vip.progress * 100}%"></i></div>`
+        : '<div class="gold" style="font-weight:800">💎 Top tier reached. You get the best cashback in the casino!</div>'}
+        <div class="muted" style="font-size:.75rem">Tiers go up as you wager more: 🥉 Bronze · 🥈 Silver 25k · 🥇 Gold 100k · 💠 Platinum 500k · 💎 Diamond 2M. Poker Room and Duels don't earn cashback.</div></div>
+      <div class="vip-cash"><div class="muted" style="font-size:.75rem;letter-spacing:.12em">CASHBACK</div><div class="vip-cash-amt gold">${fmt(vip.cashback)}</div>
+        <button class="btn btn-primary" id="cb-claim" ${vip.cashback >= 1 ? '' : 'disabled'}>Claim cashback</button></div>
+    </div>` : '';
   const el = html(`<div>
     <div class="section-title" style="margin-top:0"><h1>🎁 Rewards</h1></div>
     <div class="rewards-top">
@@ -53,6 +68,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
         <div id="login-slot" style="margin-top:10px"></div>
       </div>
     </div>
+    ${vipPanel}
     <div class="rewards-mid" style="margin-top:18px">
       <div class="panel bw-panel"><div class="section-title" style="margin:0 0 8px"><h2 style="margin:0">🎡 Bonus Wheel</h2><span class="muted" id="bw-when"></span></div>
         <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#7c3aed', '#4c1d95', '#a21caf', '#5b21b6', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
@@ -80,6 +96,21 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
     b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily }); };
     slot.append(b);
   } else slot.append(html(`<span class="muted">Next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
+
+  // VIP cashback
+  const cb = $('#cb-claim', el);
+  if (cb) cb.addEventListener('click', async () => {
+    cb.disabled = true;
+    try {
+      const res = await api.post('/api/cashback');
+      state.user = res.user;
+      setBalance(res.user.balance);
+      sound.coin();
+      ui.confetti(80);
+      ui.toast(`Cashback: <b class="gold">+${fmt(res.amount)} ${esc(cur)}</b>`, { icon: '💸', type: 'gold' });
+      $('.vip-cash-amt', el).textContent = fmt(res.user.vip.cashback);
+    } catch (e) { ui.toastError(e); cb.disabled = false; }
+  });
 
   // Bonus Wheel
   const spinBtn = $('#bw-spin', el);
