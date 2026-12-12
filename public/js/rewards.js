@@ -58,8 +58,10 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
         <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#7c3aed', '#4c1d95', '#a21caf', '#5b21b6', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
         <button class="btn btn-primary btn-block" id="bw-spin">SPIN FOR FREE</button>
         <p class="muted" style="font-size:.78rem;margin:8px 0 0">One free spin every 3 hours, whatever your balance.</p></div>
-      <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">⚡ Quick Quests</h2><span class="muted">${data.quickClaims}/${data.quickMax} claimed today</span></div>
-        <p class="muted" style="font-size:.8rem;margin:-4px 0 10px">Short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count.</p>
+      <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">⚡ Quick Quests</h2><span class="muted">${fmt(data.quickClaims)} claimed today · ∞ unlimited</span></div>
+        <p class="muted" style="font-size:.8rem;margin:-4px 0 6px">Unlimited short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count.</p>
+        <div class="qq-streak"><div class="qq-bar"><i style="width:${((data.quickClaims % data.quickStreak) / data.quickStreak) * 100}%"></i></div>
+          <span class="muted">Streak bonus: <b class="gold">+${fmt(data.quickStreakBonus)}</b> in ${data.quickStreak - (data.quickClaims % data.quickStreak)} more</span></div>
         <div class="tasks">${data.quick.map((t, i) => taskCard(t, 'quick', i)).join('')}</div></div>
     </div>
     <div class="two-col" style="margin-top:18px">

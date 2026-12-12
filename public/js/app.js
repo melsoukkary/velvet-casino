@@ -39,7 +39,7 @@ const GAMES = [chicken, slots, blackjack, roulette, crash, mines, plinko, pump, 
 const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 // History rows that aren't games.
-const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill' };
+const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT' };
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -83,6 +83,17 @@ function showUnlocked(list) {
 // Level-ups and finished tasks that come back with any round result.
 function showProgress(res) {
   if (!res) return;
+  if (res.jackpot) {
+    setTimeout(() => {
+      sound.bigWin();
+      ui.confetti(220);
+      ui.modal({
+        icon: '💰', title: 'JACKPOT!',
+        body: `<p class="jp-won">+${fmt(res.jackpot)} ${esc(state.config.currencyShort)}</p><p class="muted">You hit the Progressive Jackpot! Everyone online just saw your name.</p>`,
+        buttons: [{ label: 'LET’S GO!', cls: 'btn-primary' }],
+      });
+    }, 900);
+  }
   if (res.levelUp) {
     state.user.level = res.levelUp.level;
     sound.bigWin();
@@ -96,7 +107,7 @@ function showProgress(res) {
   }
   if (res.tasksCompleted && res.tasksCompleted.length) updateRewardsDot();
 }
-const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0);
+const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.jackpot || 0);
 
 function updateLevelChip() {
   const el = $('#level-chip');
@@ -209,6 +220,37 @@ live.on('settle', (msg) => {
 live.on('refund', (msg) => { setBalance(msg.balance); ui.toast(esc(msg.reason), { icon: '↩️' }); });
 const updateOnline = () => { const el = $('#online'); if (el) el.querySelector('b').textContent = liveState.online; };
 live.on('presence', updateOnline);
+
+// --------------------------- Progressive Jackpot -----------------------------
+const jp = { pool: 0, wins: [], shown: 0, anim: null };
+function setJackpot(pool) {
+  jp.pool = pool;
+  const chip = $('#jp-chip b');
+  if (!chip) return;
+  // Count up smoothly to the new pool size.
+  cancelAnimationFrame(jp.anim);
+  const from = jp.shown || pool, t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / 900);
+    jp.shown = Math.round(from + (pool - from) * k);
+    for (const el of [chip, $('#jp-big')]) if (el) el.textContent = fmt(jp.shown);
+    if (k < 1) jp.anim = requestAnimationFrame(step);
+  };
+  jp.anim = requestAnimationFrame(step);
+}
+async function loadJackpot() {
+  try { const r = await api.get('/api/jackpot'); jp.wins = r.wins; setJackpot(r.pool); } catch { /* try again later */ }
+}
+live.on('hello', loadJackpot);
+live.on('jackpot', (msg) => setJackpot(msg.pool));
+live.on('jackpotwin', (msg) => {
+  const w = msg.win;
+  jp.wins.unshift(w);
+  jp.wins.length = Math.min(jp.wins.length, 10);
+  if (!state.user || w.username === state.user.username) return; // the winner gets the big pop-up instead
+  sound.achievement();
+  ui.toast(`💰 <b>${esc(w.username)}</b> just hit the <b class="gold">JACKPOT</b> for <b class="gold">${fmt(w.amount)} ${esc(state.config.currencyShort)}</b> on ${esc(gameName(w.game))}!`, { icon: esc(w.avatar), type: 'gold', ms: 8000 });
+});
 live.on('hello', updateOnline);
 
 // Friends: requests and acceptances.
@@ -302,14 +344,15 @@ live.on('gift', (msg) => {
 async function sendGift(toName) {
   const u = state.user;
   const cur = state.config.currencyShort;
-  const g = u.gifts;
-  if ((u.level || 1) < g.minLevel) return ui.toast(`Reach level ${g.minLevel} to send ${esc(cur)}. Play a few rounds first!`, { icon: '🔒' });
-  const left = Math.max(0, g.maxPerDay - g.sentToday);
+  const g = u.gifts || { min: 1 };
+  if (u.balance < g.min) return ui.toast(`You don't have any ${esc(cur)} to send right now.`, { icon: '🪙' });
+  const presets = [100, 1000, 10000, 100000].filter((n) => n <= u.balance);
   const v = await ui.modal({
     icon: '🎁', title: `Send ${esc(cur)} to ${esc(toName)}`,
-    body: `<label class="field"><span>Amount</span><input type="number" id="gift-amt" min="${g.min}" max="${Math.min(left, u.balance)}" value="${Math.min(1000, left, u.balance)}"></label>
-      <div class="row" style="gap:6px;margin:-4px 0 10px">${[100, 500, 1000, 5000].map((n) => `<button type="button" class="btn btn-sm" data-amt="${n}">${fmt(n)}</button>`).join('')}</div>
-      <p class="muted" style="font-size:.82rem">You can send ${fmt(left)} more ${esc(cur)} today. Gifts can't be undone. ${esc(state.config.currencyName)} are play money with no real value.</p>`,
+    body: `<label class="field"><span>Amount</span><input class="input" type="number" id="gift-amt" min="${g.min}" max="${u.balance}" value="${Math.min(1000, u.balance)}"></label>
+      <div class="row" style="gap:6px;margin:-4px 0 10px;flex-wrap:wrap">${presets.map((n) => `<button type="button" class="btn btn-sm" data-amt="${n}">${fmt(n)}</button>`).join('')}
+        <button type="button" class="btn btn-sm" data-amt="${Math.floor(u.balance / 2)}">Half</button><button type="button" class="btn btn-sm btn-purple" data-amt="${u.balance}">All · ${fmt(u.balance)}</button></div>
+      <p class="muted" style="font-size:.82rem">No limits: send any amount up to your balance. Gifts can't be undone. ${esc(state.config.currencyName)} are play money with no real value.</p>`,
     buttons: [{ label: 'Cancel', value: null }, { label: 'Send', cls: 'btn-primary', value: 'send' }],
     onOpen: (box) => box.querySelectorAll('[data-amt]').forEach((b) => b.addEventListener('click', () => { box.querySelector('#gift-amt').value = b.dataset.amt; })),
     collect: (box) => Number(box.querySelector('#gift-amt').value),
@@ -471,6 +514,11 @@ async function renderLobby(root) {
         <div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></div>
       <a class="stat stat-link" href="#/rewards"><div class="k">Tasks</div><div class="v">${u.tasksClaimable ? '🎁 Claim now' : '📋 View'}</div></a>
     </div>
+    <div class="jp-banner">
+      <div class="jp-main"><span class="jp-label">💰 PROGRESSIVE JACKPOT</span><span class="jp-amount"><b id="jp-big">${fmt(jp.shown || jp.pool)}</b> ${esc(cur)}</span>
+        <span class="jp-sub">Every round of 10+ ${esc(cur)} on any game can win the whole pot. Bigger bets = better chance. The pot grows with every bet.</span></div>
+      <div class="jp-wins" id="jp-wins"></div>
+    </div>
     <div class="section-title"><h2><span class="live-dot"></span> Live Multiplayer</h2><span class="muted" id="lobby-online"><b>${liveState.online || 1}</b> online</span></div>
     <div class="live-layout">
       <div class="games-grid live-grid">
@@ -493,8 +541,12 @@ async function renderLobby(root) {
     $$('[data-live]', el).forEach((x) => (x.textContent = liveCount(x.dataset.live)));
     $('#lobby-online b', el).textContent = liveState.online || 1;
     $('#feed', el).innerHTML = liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>';
+    $('#jp-wins', el).innerHTML = jp.wins.length
+      ? `<div class="muted" style="font-size:.75rem;font-weight:800">RECENT WINNERS</div>${jp.wins.slice(0, 4).map((w) => `<div class="jp-win">${esc(w.avatar)} <a href="#/u/${encodeURIComponent(w.username)}">${esc(w.username)}</a> <b class="gold">${fmt(w.amount)}</b> <span class="muted">${ui.timeAgo(w.t)}</span></div>`).join('')}`
+      : '<div class="muted" style="font-size:.85rem">No winners yet. It could be you!</div>';
   };
-  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
+  refreshLive();
+  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'jackpotwin'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => offs.forEach((f) => f());
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
