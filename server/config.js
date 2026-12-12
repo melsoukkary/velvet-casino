@@ -28,10 +28,8 @@ module.exports = {
   bonusWheelCooldownMs: 3 * 60 * 60 * 1000,
 
   // Gifting VB to other players (play money only, never exchangeable for anything real).
-  giftMin: 10,
-  giftMaxPerDay: 25000, // total a player can send per UTC day
-  giftReceiveMaxPerDay: 50000, // total a player can receive per UTC day
-  giftMinLevel: 2, // stops brand-new throwaway accounts from feeding a main account
+  // No daily caps: send as much of your own balance as you like.
+  giftMin: 1,
 
   minAge: 13,
   sessionDays: 30,

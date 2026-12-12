@@ -26,6 +26,7 @@ const DEFS = [
   { id: 'card_shark', icon: '♠️', name: 'Card Shark', desc: 'Win a pot against other players in the Poker Room.', reward: 1000 },
   { id: 'photo_finish', icon: '🏇', name: 'Photo Finish', desc: 'Win a bet on a horse race.', reward: 500 },
   { id: 'pundit', icon: '⚽', name: 'Pundit', desc: 'Win a sports bet.', reward: 500 },
+  { id: 'jackpot', icon: '💰', name: 'Jackpot Hunter', desc: 'Hit the Progressive Jackpot.', reward: 5000 },
 ];
 const BY_ID = Object.fromEntries(DEFS.map((d) => [d.id, d]));
 
@@ -64,6 +65,7 @@ function check(user, ev = {}) {
   if (ev.game === 'pokerroom' && ev.payout > ev.bet) grant('card_shark');
   if (ev.game === 'horses' && ev.payout > ev.bet) grant('photo_finish');
   if (ev.game === 'sports' && ev.payout > ev.bet) grant('pundit');
+  if ((user.stats.jackpots || 0) > 0) grant('jackpot');
   // Checked last so achievement rewards count toward it.
   if (user.balance >= 50000) grant('whale');
 

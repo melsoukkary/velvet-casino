@@ -365,7 +365,7 @@ function createLive({ db, engine, cfg }) {
 
   setInterval(() => { const now = Date.now(); for (const [k, t] of lastEmote) if (now - t > 60000) lastEmote.delete(k); }, 60000).unref();
 
-  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, EMOTES, sports, poker, horses };
+  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, broadcast, EMOTES, sports, poker, horses };
 }
 
 module.exports = createLive;
