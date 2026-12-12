@@ -96,9 +96,18 @@ export default {
       requestAnimationFrame(frame);
     }
 
+    // Cash out on press (not release) so a quick tap is never lost; the click that follows is ignored.
+    let pressedAt = 0;
+    go.addEventListener('pointerdown', (e) => {
+      const c = S(), mine = myBet();
+      if (e.button !== 0 || busy || !c || c.phase !== 'running' || !mine || mine.cashedAt) return;
+      pressedAt = Date.now();
+      busy = true; go.disabled = true;
+      ctx.live('crash', 'cashout').catch(() => {}).finally(() => { busy = false; renderButton(); });
+    });
     go.addEventListener('click', async () => {
       const c = S();
-      if (!c || busy) return;
+      if (!c || busy || Date.now() - pressedAt < 1500) return;
       busy = true;
       go.disabled = true;
       try {

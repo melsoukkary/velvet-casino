@@ -127,30 +127,38 @@ export default {
       pollTimer = setInterval(poll, 250);
     }
 
+    // Polling has its own flag so a status check in flight never swallows a cash-out click.
+    let polling = false;
     async function poll() {
-      if (!running || busy) return;
-      busy = true;
+      if (!running || polling || busy) return;
+      polling = true;
       try {
         const res = await ctx.play('crash', 'status');
+        if (!running || busy) return; // a cash-out finished (or is finishing) the round meanwhile
         if (res.state === 'running') {
           // Resync clock if we drifted.
           const local = performance.now() - startPerf;
           if (Math.abs(local - res.elapsed) > 300) startPerf = performance.now() - res.elapsed;
         } else if (res.state === 'crashed' || res.state === 'cashed') finish(res);
-      } catch { /* toast already shown */ } finally { busy = false; }
+      } catch { /* toast already shown */ } finally { polling = false; }
     }
 
+    async function cashOut() {
+      if (!running || busy) return;
+      busy = true;
+      go.disabled = true;
+      try {
+        const res = await ctx.play('crash', 'cashout');
+        if ((res.state === 'crashed' || res.state === 'cashed') && running) finish(res);
+      } catch { if (running) go.disabled = false; } finally { busy = false; }
+    }
+    // Cash out on press (not release) so a fast tap is never lost.
+    let pressedAt = 0;
+    go.addEventListener('pointerdown', (e) => { if (running && e.button === 0) { pressedAt = Date.now(); cashOut(); } });
     go.addEventListener('click', async () => {
-      if (busy) return;
-      if (running) {
-        busy = true;
-        go.disabled = true;
-        try {
-          const res = await ctx.play('crash', 'cashout');
-          if (res.state === 'crashed' || res.state === 'cashed') finish(res);
-        } catch { go.disabled = false; } finally { busy = false; }
-        return;
-      }
+      if (busy || Date.now() - pressedAt < 1500) return; // the click that follows a cash-out press must not start a new round
+      if (running) return cashOut(); // keyboard (Enter/Space)
+
       const autoVal = autoIn.value.trim();
       localStorage.setItem('vc_crash_auto', autoVal);
       busy = true;
