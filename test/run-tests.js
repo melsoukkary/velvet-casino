@@ -257,6 +257,32 @@ function rtp(game, action, body, n) {
     assert.strictEqual(off.onRound(u, { game: 'dice', bet: 1000 }, () => 0), 0);
   });
 
+  await test('VIP tiers: cashback on losses, tier-up bonus, PvP excluded', () => {
+    const vip = require('../server/vip');
+    const u = fakeUser(0);
+    u.stats.wagered = 0;
+    vip.ensure(u);
+    assert.strictEqual(vip.view(u).tier.id, 'bronze');
+    u.stats.wagered = 1000;
+    vip.onRound(u, { game: 'dice', bet: 1000, payout: 0 });
+    assert.strictEqual(vip.view(u).cashback, 30, '3% of a 1,000 loss');
+    vip.onRound(u, { game: 'dice', bet: 1000, payout: 1500 });
+    vip.onRound(u, { game: 'pokerroom', bet: 1000, payout: 0 });
+    vip.onRound(u, { game: 'duel', bet: 1000, payout: 0 });
+    assert.strictEqual(vip.view(u).cashback, 30, 'no cashback on wins or PvP');
+    u.stats.wagered = 120000; // jumps two tiers: both bonuses paid
+    const out = vip.onRound(u, { game: 'slots', bet: 100, payout: 0 });
+    assert.strictEqual(out.vipUp.id, 'gold');
+    assert.strictEqual(out.vipUp.bonus, 12500);
+    assert.strictEqual(u.balance, 12500);
+    assert.strictEqual(vip.claim(u), 33);
+    assert.strictEqual(u.balance, 12533);
+    assert.throws(() => vip.claim(u));
+    const old = fakeUser(0); old.stats.wagered = 600000;
+    assert.strictEqual(vip.view(old).tier.id, 'platinum');
+    assert.deepStrictEqual(vip.onRound(old, { game: 'dice', bet: 10, payout: 10 }), {}, 'existing players get no back-pay');
+  });
+
   await test('live blackjack table: flow, privacy, money conservation', () => {
     const createTables = require('../server/tables');
     const users = {};
@@ -474,7 +500,7 @@ function rtp(game, action, body, n) {
   console.log('End-to-end API');
   const dataFile = path.join(os.tmpdir(), `velvet-test-${Date.now()}.json`);
   const port = 3900 + Math.floor(Math.random() * 90);
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1', NO_SPORTS_FEED: '1', NO_JACKPOT_WINS: '1' }, stdio: 'pipe' });
+  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1', NO_SPORTS_FEED: '1', NO_JACKPOT_WINS: '1', ADMIN_USERS: 'tester_1' }, stdio: 'pipe' });
   await new Promise((res, rej) => { proc.stdout.on('data', (d) => /running/.test(d) && res()); proc.on('exit', rej); setTimeout(() => rej(new Error('server start timeout')), 8000); });
   const base = `http://127.0.0.1:${port}`;
   let cookie = '';
@@ -826,6 +852,57 @@ function rtp(game, action, body, n) {
       assert.ok(Array.isArray(sp.data.leagues));
       assert.strictEqual((await call('POST', '/api/live/sports/bet', { legs: [{ game: 'nope', pick: 'home' }], stake: 10 })).status, 400);
       assert.deepStrictEqual((await call('POST', '/api/live/sports/mine')).data.bets, []);
+    });
+    await test('VIP + cashback over HTTP', async () => {
+      const me = (await call('GET', '/api/me')).data.user;
+      assert.ok(me.vip && me.vip.tier.id && typeof me.vip.cashback === 'number', JSON.stringify(me.vip));
+      assert.strictEqual(me.isAdmin, true, 'tester_1 is the admin in tests');
+      for (let i = 0; i < 6; i++) await call('POST', '/api/game/dice/roll', { bet: 50, target: 98, mode: 'over' });
+      const v = (await call('GET', '/api/me')).data.user.vip;
+      if (v.cashback >= 1) {
+        const c = await call('POST', '/api/cashback');
+        assert.strictEqual(c.status, 200, JSON.stringify(c.data));
+        assert.strictEqual(c.data.amount, v.cashback);
+        assert.strictEqual(c.data.user.vip.cashback, 0);
+      }
+      assert.strictEqual((await call('POST', '/api/cashback')).status, 400, 'nothing left to claim');
+      const lb = (await call('GET', '/api/leaderboard?type=balance')).data;
+      assert.ok(lb.rows[0].vip && lb.rows[0].vip.icon);
+    });
+    await test('admin panel: only admins, ban blocks + kicks, unban restores', async () => {
+      const adminCookie = cookie;
+      cookie = '';
+      assert.strictEqual((await call('POST', '/api/login', { username: 'player_b', password: 'password123' })).status, 200);
+      const bCookie = cookie;
+      assert.strictEqual((await call('GET', '/api/admin/users')).status, 404, 'non-admin sees nothing');
+      assert.strictEqual((await call('POST', '/api/admin/ban', { username: 'tester_1', duration: '1d' })).status, 404);
+      assert.strictEqual((await call('GET', '/api/me')).data.user.isAdmin, false);
+      cookie = adminCookie;
+      const list = (await call('GET', '/api/admin/users?q=player')).data;
+      assert.ok(list.rows.some((r) => r.username === 'Player_B') && list.totals.players >= 2, JSON.stringify(list.totals));
+      assert.strictEqual((await call('POST', '/api/admin/ban', { username: 'tester_1', duration: '1d' })).status, 400, 'not yourself');
+      assert.strictEqual((await call('POST', '/api/admin/ban', { username: 'player_b', duration: 'forever' })).status, 400, 'bad length');
+      const b = await call('POST', '/api/admin/ban', { username: 'player_b', duration: '1d', reason: 'testing' });
+      assert.strictEqual(b.status, 200, JSON.stringify(b.data));
+      assert.strictEqual(b.data.user.ban.reason, 'testing');
+      assert.ok((await call('GET', '/api/admin/users?filter=banned')).data.rows.every((r) => r.ban));
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 10 })).status, 400, 'no gifts to banned players');
+      assert.ok(!(await call('GET', '/api/leaderboard?type=balance')).data.rows.some((r) => r.username === 'Player_B'), 'hidden from leaderboard');
+      cookie = bCookie;
+      assert.strictEqual((await call('GET', '/api/me')).status, 401, 'signed out by the ban');
+      cookie = '';
+      const lg = await call('POST', '/api/login', { username: 'player_b', password: 'password123' });
+      assert.strictEqual(lg.status, 403);
+      assert.strictEqual(lg.data.banned.reason, 'testing');
+      assert.ok(lg.data.banned.until > Date.now());
+      cookie = adminCookie;
+      assert.strictEqual((await call('POST', '/api/admin/unban', { username: 'player_b' })).status, 200);
+      assert.strictEqual((await call('POST', '/api/admin/unban', { username: 'player_b' })).status, 400, 'already unbanned');
+      const log = (await call('GET', '/api/admin/log')).data.log;
+      assert.deepStrictEqual(log.slice(0, 2).map((x) => x.action), ['unban', 'ban']);
+      cookie = '';
+      assert.strictEqual((await call('POST', '/api/login', { username: 'player_b', password: 'password123' })).status, 200, 'can log in again');
+      cookie = adminCookie;
     });
     await test('logout and login with wrong/right password', async () => {
       await call('POST', '/api/logout');
