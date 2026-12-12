@@ -559,6 +559,25 @@ input[type=range] { width: 100%; accent-color: var(--gold); }
 .online { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; color: var(--muted); white-space: nowrap; }
 .online i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
 .online b { color: var(--text); }
+
+/* ---------------------------- Progressive Jackpot --------------------------- */
+.jp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: .8rem; text-decoration: none; color: var(--gold); white-space: nowrap;
+  background: linear-gradient(135deg, rgba(245, 197, 66, .18), rgba(139, 92, 246, .18)); border: 1px solid rgba(245, 197, 66, .45); animation: jpGlow 2.4s ease-in-out infinite; font-variant-numeric: tabular-nums; }
+.jp-chip b { color: var(--gold); }
+@keyframes jpGlow { 50% { box-shadow: 0 0 14px var(--gold-glow); } }
+.jp-banner { margin-top: 16px; padding: 18px 22px; border-radius: var(--radius); display: grid; grid-template-columns: 1fr minmax(220px, 300px); gap: 16px; align-items: center; position: relative; overflow: hidden;
+  background: radial-gradient(600px 200px at 20% 0%, rgba(245, 197, 66, .25), transparent 70%), linear-gradient(135deg, #3b2106, #1b1030 60%, #2a0f4d); border: 1px solid rgba(245, 197, 66, .5); box-shadow: 0 0 30px rgba(245, 197, 66, .15); }
+.jp-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .08) 50%, transparent 70%); background-size: 250% 100%; animation: jpShine 4s linear infinite; pointer-events: none; }
+@keyframes jpShine { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+.jp-main { display: flex; flex-direction: column; gap: 4px; }
+.jp-label { font-size: .78rem; font-weight: 900; letter-spacing: 2px; color: #fde68a; }
+.jp-amount { font-size: clamp(1.8rem, 5vw, 2.8rem); font-weight: 900; color: var(--gold); text-shadow: 0 0 20px var(--gold-glow); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.jp-sub { font-size: .8rem; color: var(--muted); }
+.jp-wins { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; position: relative; z-index: 1; }
+.jp-win a { color: var(--text); font-weight: 700; }
+.jp-won { font-size: 2.2rem; font-weight: 900; color: var(--gold); text-shadow: 0 0 20px var(--gold-glow); margin: 4px 0; }
+@media (max-width: 680px) { .jp-banner { grid-template-columns: 1fr; } .jp-chip { display: none; } }
+@media (prefers-reduced-motion: reduce) { .jp-chip, .jp-banner::after { animation: none; } }
 .level-chip { font-size: .75rem; font-weight: 900; padding: 5px 9px; border-radius: 999px; background: linear-gradient(180deg, var(--purple), var(--purple2)); color: #fff; white-space: nowrap; box-shadow: 0 0 12px var(--purple-glow); }
 
 /* --------------------------------- Friends --------------------------------- */
@@ -636,6 +655,9 @@ a.who:hover b { text-decoration: underline; }
 /* --------------------------------- Rewards --------------------------------- */
 .rewards-top { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; }
 .rewards-mid { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 18px; }
+.qq-streak { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: .8rem; }
+.qq-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.qq-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--purple), var(--gold)); transition: width .4s var(--ease); }
 .bwheel-wrap { position: relative; width: min(240px, 70vw); aspect-ratio: 1; margin: 6px auto 14px; }
 .bwheel { position: absolute; inset: 0; border-radius: 50%; border: 6px solid var(--gold); box-shadow: 0 0 0 4px #2b1a4a, 0 10px 30px rgba(0, 0, 0, .5), inset 0 0 30px rgba(0, 0, 0, .35); }
 .bwheel::after { content: "♛"; position: absolute; inset: 38%; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fde68a, var(--gold) 55%, #b7791f); display: grid; place-items: center; color: #3b0764; font-size: 1.3rem; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); }
