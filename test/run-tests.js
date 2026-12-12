@@ -218,6 +218,45 @@ function rtp(game, action, body, n) {
     assert.ok(dr > 0.94 && dr < 0.985, 'dragon ' + dr);
     assert.throws(() => engine.handle(fakeUser(), 'dragontiger', 'deal', {}));
   });
+  await test('quick quests are unlimited with a streak bonus', () => {
+    const tasks = require('../server/tasks');
+    const u = { ...fakeUser(0), xp: 0, level: 1, tasks: null };
+    tasks.ensure(u);
+    let paid = 0;
+    for (let n = 1; n <= 45; n++) {
+      u.tasks.quick[0].done = true;
+      const r = tasks.claim(u, 'quick', 0);
+      assert.ok(r >= 500, 'quick reward ' + r);
+      if (n % 10 === 0) assert.ok(r >= 3000, 'streak bonus on claim ' + n);
+      paid += r;
+    }
+    assert.strictEqual(u.balance, paid);
+    assert.strictEqual(tasks.view(u).quickClaims, 45);
+  });
+
+  await test('progressive jackpot: grows, pays the pool, resets', () => {
+    const createJackpot = require('../server/jackpot');
+    const db = { data: {} };
+    const wins = [];
+    const jp = createJackpot({ db, onWin: (w) => wins.push(w) });
+    const u = { ...fakeUser(0), username: 'J' };
+    assert.strictEqual(jp.onRound(u, { game: 'dice', bet: 5 }, () => 0), 0, 'bets under 10 never win or grow it');
+    assert.strictEqual(jp.info().pool, 25000);
+    for (let i = 0; i < 100; i++) jp.onRound(u, { game: 'dice', bet: 1000 }, () => 0.99);
+    assert.strictEqual(jp.info().pool, 25000 + 100 * 10);
+    assert.strictEqual(u.balance, 0);
+    const won = jp.onRound(u, { game: 'slots', bet: 1000 }, () => 0);
+    assert.strictEqual(won, 26010);
+    assert.strictEqual(u.balance, 26010);
+    assert.strictEqual(jp.info().pool, 25000);
+    assert.strictEqual(wins.length, 1);
+    assert.strictEqual(jp.info().wins[0].username, 'J');
+    // Chance is proportional to the bet: 100 VB → 1 in 4,000.
+    assert.strictEqual(jp.onRound(u, { game: 'dice', bet: 100 }, () => 1 / 4000 + 1e-9), 0);
+    const off = createJackpot({ db: { data: {} }, noWins: true });
+    assert.strictEqual(off.onRound(u, { game: 'dice', bet: 1000 }, () => 0), 0);
+  });
+
   await test('live blackjack table: flow, privacy, money conservation', () => {
     const createTables = require('../server/tables');
     const users = {};
@@ -435,7 +474,7 @@ function rtp(game, action, body, n) {
   console.log('End-to-end API');
   const dataFile = path.join(os.tmpdir(), `velvet-test-${Date.now()}.json`);
   const port = 3900 + Math.floor(Math.random() * 90);
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1', NO_SPORTS_FEED: '1' }, stdio: 'pipe' });
+  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), DATA_FILE: dataFile, HOST: '127.0.0.1', NO_SPORTS_FEED: '1', NO_JACKPOT_WINS: '1' }, stdio: 'pipe' });
   await new Promise((res, rej) => { proc.stdout.on('data', (d) => /running/.test(d) && res()); proc.on('exit', rej); setTimeout(() => rej(new Error('server start timeout')), 8000); });
   const base = `http://127.0.0.1:${port}`;
   let cookie = '';
@@ -741,16 +780,22 @@ function rtp(game, action, body, n) {
     });
     await test('gifts, bonus wheel, quick quests over HTTP', async () => {
       const me = (await call('GET', '/api/me')).data.user;
-      assert.ok(me.level >= 2, 'level ' + me.level);
       assert.strictEqual((await call('POST', '/api/gift', { username: 'tester_1', amount: 100 })).status, 400, 'not to yourself');
       assert.strictEqual((await call('POST', '/api/gift', { username: 'no_one_xyz', amount: 100 })).status, 404);
-      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 1 })).status, 400, 'minimum');
-      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 1e9 })).status, 400, 'balance');
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 0 })).status, 400, 'minimum');
+      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 1e12 })).status, 400, 'balance');
       const g = await call('POST', '/api/gift', { username: 'player_b', amount: 250 });
       assert.strictEqual(g.status, 200, JSON.stringify(g.data));
-      assert.strictEqual(g.data.user.balance, me.balance - 250 + (g.data.unlocked || []).reduce((a, x) => a + x.reward, 0));
+      const after = me.balance - 250 + (g.data.unlocked || []).reduce((a, x) => a + x.reward, 0);
+      assert.strictEqual(g.data.user.balance, after);
       assert.strictEqual(g.data.user.gifts.sentToday, 250);
-      assert.strictEqual((await call('POST', '/api/gift', { username: 'player_b', amount: 25000 })).status, 400, 'daily cap');
+      // No daily cap or level requirement: a second, bigger gift goes straight through.
+      const half = Math.floor(after / 2);
+      const big = await call('POST', '/api/gift', { username: 'player_b', amount: half });
+      assert.strictEqual(big.status, 200, 'no cap: ' + JSON.stringify(big.data));
+      assert.strictEqual(big.data.user.gifts.sentToday, 250 + half);
+      const j = (await call('GET', '/api/jackpot')).data;
+      assert.ok(j.pool >= 25000 && Array.isArray(j.wins), 'jackpot pool ' + j.pool);
       const w = await call('POST', '/api/bonus-wheel');
       assert.strictEqual(w.status, 200, JSON.stringify(w.data));
       assert.ok(w.data.prize >= 250 && w.data.user.bonusWheel.available === false);
