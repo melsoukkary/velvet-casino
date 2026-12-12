@@ -10,6 +10,8 @@ No real money, no purchases, no withdrawals, no prizes, and no payment processor
 - **Animations:** card dealing and flipping, flying chips, a full-screen BIG / MEGA / LEGENDARY WIN moment with a coin shower for 10x+ wins, animated lobby cards and page transitions (all disabled with "reduce motion")
 - **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks, plus unlimited Quick Quests (500–900 VB each; a new quest appears after each claim and every 10th claim in a day pays a +2,500 streak bonus), a free Bonus Wheel every 3 hours (250–10,000 VB), all on the Rewards page
 - **Progressive Jackpot:** one sitewide pot (starts at 25,000 VB) shown in the nav bar and lobby. Every round of 10+ VB on any game adds 1% of the bet (paid by the house, not taken from you) and has a bet-sized chance (bet ÷ 400,000) to win the whole pot. Wins are announced to everyone online.
+- **VIP tiers & Cashback:** 🥉 Bronze → 🥈 Silver (25k wagered) → 🥇 Gold (100k) → 💠 Platinum (500k) → 💎 Diamond (2M). Each tier gives 3–12% cashback on losing rounds (claim it any time on the Rewards page) and pays a one-time bonus of up to 100,000 VB when you reach it. Poker Room and Duels don't earn cashback. Your tier icon shows in the nav bar, on your profile and on the leaderboard.
+- **Admin panel (moderation):** admins get a 🛡️ Admin page to search players, see who's online, and ban (1 hour to permanent, with a reason the player sees) or unban them. A ban signs the player out everywhere at once, blocks logging in, hides them from leaderboards and blocks gifts to them. Every action is kept in a moderation log. Only usernames in `ADMIN_USERS` are admins (default: `momoney`). Admins can't ban themselves or each other.
 - **Gifting:** send any amount of VB to other players from their profile or the Friends page, with no daily limits. VB stays play money.
 - **Player features:** accounts with secure login, avatars, persistent balance, daily login rewards with streaks, a free refill when you run low, leaderboards (balance, wins, level and more), game history, per-game statistics, 21 achievements with VB rewards, synthesized sound effects and animations
 - **Responsible design:** fictional-currency notices on every page, 13+ age check at sign-up (birth year is checked, never stored), a required "this is fictional" confirmation, optional break reminders showing play time and session result, no purchase flow anywhere
@@ -53,6 +55,7 @@ Everything is in [`server/config.js`](server/config.js). Common settings can als
 | `DATA_FILE` | `./data/db.json` | Where accounts and balances are stored |
 | `SECURE_COOKIES` | off | Set to `1` when served over **HTTPS** (required for real deployments) |
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy (Render, Railway, Fly, Nginx) so rate limiting sees real IPs |
+| `ADMIN_USERS` | `momoney` | Comma-separated usernames that can use the Admin panel |
 | `CURRENCY_NAME` / `CURRENCY_SHORT` | `Velvet Bucks` / `VB` | Rename the fictional currency |
 
 Starting balance (10,000), daily reward amounts, refill rules, min/max bet and minimum age are in `config.js`.
@@ -171,6 +174,8 @@ server/poker.js        Poker Room: player-vs-player Texas Hold'em tables
 server/horses.js       Horse Racing
 server/sports.js       Sportsbook (real games via a public scoreboard feed)
 server/jackpot.js      Progressive Jackpot
+server/vip.js          VIP tiers + cashback
+server/admin.js        Admin tools: ban / unban, moderation log
 server/friends.js      Friends list, requests, game invites
 server/shop.js         Cosmetics shop (frames, name colours, rare avatars)
 server/store.js        Atomic JSON-file or Upstash Redis storage

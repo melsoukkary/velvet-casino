@@ -17,6 +17,8 @@ const createLive = require('./server/live');
 const createFriends = require('./server/friends');
 const shop = require('./server/shop');
 const createJackpot = require('./server/jackpot');
+const createAdmin = require('./server/admin');
+const vip = require('./server/vip');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
@@ -32,6 +34,7 @@ const engine = createEngine(CONFIG, achievements, {
   onFinish(user, ev) {
     if (ev.duelWin) user.stats.duelWins = (user.stats.duelWins || 0) + 1;
     const extra = tasks.track(user, ev);
+    Object.assign(extra, vip.onRound(user, ev));
     const jp = jackpot.onRound(user, ev);
     if (jp) extra.jackpot = jp;
     if (live) live.onRound(user, ev);
@@ -39,6 +42,7 @@ const engine = createEngine(CONFIG, achievements, {
   },
 });
 const friends = createFriends({ db, getLive: () => live });
+const admin = createAdmin({ db, cfg: CONFIG, getLive: () => live });
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -149,6 +153,7 @@ function currentUser(req) {
   if (!s) return null;
   if (s.exp < Date.now()) { delete db.data.sessions[key]; db.save(); return null; }
   const user = db.data.users[s.u];
+  if (user) user.lastSeen = Date.now(); // saved with the next write (admin panel only)
   return user ? { user, sessionKey: key } : null;
 }
 setInterval(() => {
@@ -194,6 +199,7 @@ function migrateUser(u) {
   friends.ensure(u);
   shop.ensure(u);
   for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
+  vip.ensure(u);
   return u;
 }
 
@@ -244,7 +250,15 @@ function publicUser(u) {
     cosmetics: shop.view(u),
     bonusWheel: bonusWheelInfo(u),
     gifts: { sentToday: giftDay(u).sent, receivedToday: giftDay(u).received, min: CONFIG.giftMin },
+    vip: vip.view(u),
+    isAdmin: admin.isAdmin(u),
   };
+}
+
+// Error for banned players: the client shows a "banned" screen from the extra data.
+function bannedError(info) {
+  const until = info.until === null ? 'permanently' : `until ${new Date(info.until).toUTCString()}`;
+  return Object.assign(new HttpError(403, `Your account is banned ${until}. Reason: ${info.reason}`), { extra: { banned: info } });
 }
 
 // -------------------------------- Routes -------------------------------------
@@ -372,6 +386,8 @@ route('POST', '/api/login', async (req, res, body) => {
     throw new HttpError(401, 'Invalid username or password.');
   }
   if (!(await verifyPassword(password, user))) throw new HttpError(401, 'Invalid username or password.');
+  const ban = admin.banInfo(user);
+  if (ban) throw bannedError(ban);
   createSession(res, username.toLowerCase());
   return { user: publicUser(user) };
 });
@@ -459,6 +475,7 @@ route('POST', '/api/gift', (req, res, body, ctx) => {
   const to = /^[a-z0-9_]{3,16}$/.test(name) ? db.data.users[name] : null;
   if (!to) throw new HttpError(404, 'No player with that username.');
   if (to === u) throw new HttpError(400, "You can't send VB to yourself.");
+  if (admin.banInfo(to)) throw new HttpError(400, 'That player is banned.');
   const amount = Math.floor(Number(body.amount));
   if (!Number.isFinite(amount) || amount < CONFIG.giftMin) throw new HttpError(400, `The smallest gift is ${CONFIG.giftMin} VB.`);
   if (amount > u.balance) throw new HttpError(400, `Not enough ${CONFIG.currencyName}.`);
@@ -480,6 +497,28 @@ route('POST', '/api/gift', (req, res, body, ctx) => {
 
 route('GET', '/api/history', (req, res, body, ctx) => ({ history: ctx.user.history }), { auth: true });
 
+// VIP cashback: claim what has built up from losing rounds.
+route('POST', '/api/cashback', (req, res, body, ctx) => {
+  const amount = vip.claim(ctx.user);
+  db.save();
+  return { amount, user: publicUser(ctx.user) };
+}, { auth: true });
+
+// ------------------------------- Admin (bans) --------------------------------
+// Only accounts listed in CONFIG.admins get through; everyone else gets a plain 404.
+route('GET', '/api/admin/users', (req, res, body, ctx, url) => admin.list({ q: url.searchParams.get('q') || '', filter: url.searchParams.get('filter') || 'all' }), { auth: true, admin: true });
+route('GET', '/api/admin/log', () => ({ log: admin.log() }), { auth: true, admin: true });
+route('POST', '/api/admin/ban', (req, res, body, ctx) => {
+  const row = admin.ban(ctx.user, body.username, body.duration, body.reason);
+  db.save();
+  return { user: row };
+}, { auth: true, admin: true });
+route('POST', '/api/admin/unban', (req, res, body, ctx) => {
+  const row = admin.unban(ctx.user, body.username);
+  db.save();
+  return { user: row };
+}, { auth: true, admin: true });
+
 route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
   const type = url.searchParams.get('type');
   const pick = {
@@ -489,12 +528,13 @@ route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
     achievements: (u) => Object.keys(u.achievements).length,
     level: (u) => u.level || 1,
   }[type] || ((u) => u.balance);
-  const rows = Object.values(db.data.users)
-    .map((u) => ({ username: u.username, avatar: u.avatar, ...shop.look(u), value: pick(u) }))
+  const players = Object.values(db.data.users).filter((u) => !admin.banInfo(u)); // banned players are hidden
+  const rows = players
+    .map((u) => ({ username: u.username, avatar: u.avatar, ...shop.look(u), vip: vip.badge(u), value: pick(u) }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 25);
   const me = ctx.user.username;
-  const all = Object.values(db.data.users).map(pick).sort((a, b) => b - a);
+  const all = players.map(pick).sort((a, b) => b - a);
   const myRank = all.indexOf(pick(ctx.user)) + 1;
   return { type: type || 'balance', rows, me, myRank, players: all.length };
 }, { auth: true });
@@ -565,6 +605,11 @@ const server = http.createServer(async (req, res) => {
     }
     const ctx = currentUser(req) || {};
     if (r.auth && !ctx.user) throw new HttpError(401, 'Please log in.');
+    if (ctx.user && p !== '/api/logout') {
+      const ban = admin.banInfo(ctx.user);
+      if (ban) throw bannedError(ban);
+    }
+    if (r.admin && !admin.isAdmin(ctx.user)) throw new HttpError(404, 'Not found.');
     if (r.raw) return r.fn(req, res, body, ctx, url); // handler writes its own response (event stream)
     const out = gameParams ? await gameRoute(req, res, body, ctx, ...gameParams)
       : liveParams ? liveRoute(req, res, body, ctx, ...liveParams)
@@ -573,7 +618,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     const status = err.status || 500;
     if (status === 500) console.error(err);
-    sendJson(res, status, { error: err.expose ? err.message : 'Something went wrong.' });
+    sendJson(res, status, { error: err.expose ? err.message : 'Something went wrong.', ...(err.extra || {}) });
   }
 });
 
