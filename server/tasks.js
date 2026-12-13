@@ -12,7 +12,7 @@ const GAME_NAMES = {
   slots: 'Slots', blackjack: 'Blackjack', roulette: 'Roulette', crash: 'Crash', mines: 'Mines', plinko: 'Plinko',
   poker: 'Poker', baccarat: 'Baccarat', dice: 'Dice', coinflip: 'Coin Flip', keno: 'Keno', hilo: 'Hi-Lo',
   limbo: 'Limbo', wheel: 'Lucky Wheel', tower: 'Tower', chicken: 'Chicken Dash', pump: 'Balloon Pump', scratch: 'Scratch Cards',
-  dragontiger: 'Dragon Tiger', livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
+  dragontiger: 'Dragon Tiger', fish: 'Deep Sea Hunter', penalty: 'Penalty Shootout', livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
   liveblackjack: 'Live Blackjack', pokerroom: 'Poker Room', horses: 'Horse Racing', sports: 'Sportsbook',
 };
 const LIVE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'pokerroom', 'horses']);

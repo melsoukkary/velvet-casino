@@ -72,6 +72,19 @@ function rouletteEval(bets, n) {
   return { payout, straightHit };
 }
 
+// ------------------------------ Deep Sea Hunter ------------------------------
+// One dive = 20 harpoons, so a harpoon costs bet / 20. A fish worth N pays N harpoons and is
+// caught with chance 0.97 / N, so every fish is equally fair (97%) whichever one you aim at.
+const FISH = {
+  shots: 20, rtp: 0.97,
+  species: [['minnow', 1.5], ['clown', 2], ['angel', 3], ['puffer', 5], ['turtle', 8], ['ray', 15], ['shark', 40], ['kraken', 150]].map(([id, worth]) => ({ id, worth })),
+};
+
+// ------------------------------ Penalty Shootout -----------------------------
+// Six spots to aim at. `save` = keeper's chance to stop a shot. Multiplier = 0.97 / chance of getting this far.
+const PENALTY = { goals: 10, modes: { rookie: { save: 1 / 6 }, pro: { save: 1 / 3 }, legend: { save: 1 / 2 } } };
+const penaltyMult = (n, mode) => (n ? round2(0.97 / Math.pow(1 - PENALTY.modes[mode].save, n)) : 1);
+
 // ---------------------------------- Keno data --------------------------------
 // KENO[picks][hits] = multiplier. 40 numbers, 10 drawn. RTP 96–98.5% for every pick count.
 const KENO = {
@@ -582,6 +595,71 @@ function createEngine(cfg, achievements, hooks = {}) {
     },
   };
 
+  // ----------------------------- Deep Sea Hunter -----------------------------
+  const fishView = (s) => ({ state: 'playing', bet: s.bet, left: s.left, won: s.won, caught: s.caught });
+  H.fish = {
+    start(u, b) {
+      if (u.active.fish) throw new GameError('Finish your current dive first.');
+      const bet = takeBet(u, b.bet);
+      u.active.fish = { bet, left: FISH.shots, won: 0, caught: 0 };
+      return fishView(u.active.fish);
+    },
+    // Only harpoons that reach a fish are sent here; a shot into open water is free.
+    shoot(u, b) {
+      const s = u.active.fish;
+      if (!s) throw new GameError('Start a dive first.');
+      const f = FISH.species.find((x) => x.id === b.fish);
+      if (!f) throw new GameError('Unknown fish.');
+      const hit = rInt(1000000) < (FISH.rtp / f.worth) * 1000000;
+      s.left--;
+      if (hit) { s.won += f.worth; s.caught++; }
+      const res = { hit, fish: f.id, worth: f.worth, left: s.left, won: s.won, caught: s.caught };
+      if (s.left > 0) return { state: 'playing', ...res };
+      delete u.active.fish;
+      return { state: 'finished', ...res, ...finish(u, 'fish', s.bet, (s.bet * s.won) / FISH.shots, `${s.caught} fish caught`) };
+    },
+    state(u) { return u.active.fish ? fishView(u.active.fish) : { state: 'idle' }; },
+  };
+
+  // ----------------------------- Penalty Shootout ----------------------------
+  const penaltyView = (s) => ({ state: 'playing', bet: s.bet, mode: s.mode, goals: s.goals, mult: penaltyMult(s.goals, s.mode), next: penaltyMult(s.goals + 1, s.mode) });
+  function penaltyCashout(u, s) {
+    delete u.active.penalty;
+    return { state: 'cashed', goals: s.goals, ...finish(u, 'penalty', s.bet, s.bet * penaltyMult(s.goals, s.mode), `${s.mode}, ${s.goals} goal${s.goals === 1 ? '' : 's'}`) };
+  }
+  H.penalty = {
+    start(u, b) {
+      if (u.active.penalty) throw new GameError('Finish your current shootout first.');
+      const mode = Object.prototype.hasOwnProperty.call(PENALTY.modes, b.mode) ? b.mode : 'pro';
+      const bet = takeBet(u, b.bet);
+      u.active.penalty = { bet, mode, goals: 0 };
+      return penaltyView(u.active.penalty);
+    },
+    kick(u, b) {
+      const s = u.active.penalty;
+      if (!s) throw new GameError('Start a shootout first.');
+      const zone = int(b.zone);
+      if (!(zone >= 0 && zone <= 5)) throw new GameError('Pick a spot in the goal.');
+      const saved = rInt(1000000) < PENALTY.modes[s.mode].save * 1000000;
+      // Where the keeper dives: onto the ball, or to one of the five other spots.
+      const dive = saved ? zone : (zone + 1 + rInt(5)) % 6;
+      if (saved) {
+        delete u.active.penalty;
+        return { state: 'saved', zone, dive, goals: s.goals, ...finish(u, 'penalty', s.bet, 0, `${s.mode}, saved after ${s.goals} goal${s.goals === 1 ? '' : 's'}`) };
+      }
+      s.goals++;
+      if (s.goals === PENALTY.goals) return { zone, dive, ...penaltyCashout(u, s) };
+      return { zone, dive, ...penaltyView(s) };
+    },
+    cashout(u) {
+      const s = u.active.penalty;
+      if (!s) throw new GameError('No shootout in progress.');
+      if (!s.goals) throw new GameError('Score at least once first.');
+      return penaltyCashout(u, s);
+    },
+    state(u) { return u.active.penalty ? penaltyView(u.active.penalty) : { state: 'idle' }; },
+  };
+
   // --------------------------------- Slots -----------------------------------
   H.slots = {
     spin(u, b) {
@@ -871,6 +949,8 @@ function createEngine(cfg, achievements, hooks = {}) {
     chicken: CHICKEN,
     pump: PUMP,
     scratch: SCRATCH_PRIZES.map(({ sym, mult }) => ({ sym, mult })),
+    fish: FISH,
+    penalty: PENALTY,
   };
 
   return {
@@ -883,4 +963,4 @@ function createEngine(cfg, achievements, hooks = {}) {
 
 module.exports = createEngine;
 module.exports.GameError = GameError;
-module.exports._test = { pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck };
+module.exports._test = { FISH, PENALTY, penaltyMult, pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck };
