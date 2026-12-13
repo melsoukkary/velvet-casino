@@ -2,6 +2,8 @@
 // Everything is driven by elapsed time (not frame count), so it looks the same at 60, 120 or 144 Hz,
 // and tweens finish on time even if the tab was in the background.
 
+import { spriteCanvas } from './sprites.js';
+
 // Motion: the player's own choice wins; until they make one, the device setting is used.
 const MOTION_KEY = 'vc_motion'; // 'full' | 'reduced'
 const mq = matchMedia('(prefers-reduced-motion: reduce)');
@@ -90,6 +92,19 @@ function fit(c) {
   c.width = Math.round(W * d); c.height = Math.round(H * d);
 }
 
+// A soft point of light, drawn once per colour.
+const glows = new Map();
+function glowDot(color) {
+  if (glows.has(color)) return glows.get(color);
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const q = c.getContext('2d');
+  const r = q.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, '#fff'); r.addColorStop(0.16, color); r.addColorStop(0.45, color + '55'); r.addColorStop(1, color + '00');
+  q.fillStyle = r; q.fillRect(0, 0, 64, 64);
+  glows.set(color, c);
+  return c;
+}
+
 function drawPart(g, p) {
   const a = Math.min(1, p.life / p.fade);
   g.globalAlpha = a * (p.alpha ?? 1);
@@ -109,11 +124,21 @@ function drawPart(g, p) {
   } else if (p.kind === 'dot') {
     g.fillStyle = p.c; g.beginPath(); g.arc(0, 0, p.r, 0, TAU); g.fill();
   } else if (p.kind === 'coin') {
-    g.rotate(p.rot * 0.3);
-    g.scale(Math.max(0.12, Math.abs(Math.cos(p.rot))), 1); // tumbling in 3D
-    g.fillStyle = '#b7791f'; g.beginPath(); g.arc(0, 0, p.r, 0, TAU); g.fill();
-    g.fillStyle = '#f5c542'; g.beginPath(); g.arc(0, 0, p.r * 0.84, 0, TAU); g.fill();
-    g.fillStyle = '#fff2b3'; g.beginPath(); g.arc(-p.r * 0.25, -p.r * 0.25, p.r * 0.3, 0, TAU); g.fill();
+    // A struck coin tumbling in 3D: a milled edge behind the face, brightest when it faces you.
+    const cos = Math.cos(p.rot), w = Math.max(0.07, Math.abs(cos)), thick = p.r * 0.2 * Math.sqrt(1 - cos * cos);
+    g.rotate(p.rot * 0.22);
+    g.fillStyle = '#8a5210';
+    g.beginPath(); g.ellipse(thick, 0, p.r * w, p.r, 0, 0, TAU); g.fill();
+    g.fillStyle = '#d99a2b'; g.fillRect(0, -p.r, thick, p.r * 2);
+    const face = spriteCanvas('coinH', 96);
+    g.save(); g.scale(w, 1);
+    if (face.ready) g.drawImage(face, -p.r, -p.r, p.r * 2, p.r * 2);
+    else { g.fillStyle = '#f5c542'; g.beginPath(); g.arc(0, 0, p.r, 0, TAU); g.fill(); }
+    if (w > 0.93) { g.globalAlpha *= (w - 0.93) * 9; g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, p.r, 0, TAU); g.fill(); }
+    g.restore();
+  } else if (p.kind === 'glow') {
+    g.globalCompositeOperation = 'lighter';
+    const q = glowDot(p.c); g.drawImage(q, -p.r * 4, -p.r * 4, p.r * 8, p.r * 8);
   } else if (p.kind === 'shard') {
     g.rotate(p.rot); g.fillStyle = p.c;
     g.beginPath(); g.moveTo(-p.r, p.r * 0.7); g.lineTo(p.r * 0.9, p.r * 0.4); g.lineTo(0, -p.r); g.closePath(); g.fill();
@@ -187,6 +212,7 @@ export function pop(el, { color = null, r = null, ...opts } = {}) {
   if (!el || !el.isConnected) return;
   const p = centerOf(el);
   burst(p.x, p.y, opts);
+  if (!opts.kind) burst(p.x, p.y, { n: Math.round((opts.n || 24) * 0.4), kind: 'glow', colors: opts.colors ? opts.colors.filter((c) => c.length === 7) : GOLD, speed: (opts.speed || 320) * 0.6, size: 3.4, gravity: -60, drag: 2.2, life: 1.2 });
   if (color) ring(p.x, p.y, { color, r: r || Math.max(p.w, p.h) * 0.9 });
 }
 export function explode(el, scale = 1) {
@@ -224,4 +250,66 @@ export function coinsToBalance(from, n = 8) {
     const x0 = a.x + rnd(-50, 50), y0 = a.y + rnd(-30, 30), life = rnd(0.6, 0.85);
     return { kind: 'coin', x: x0, y: y0, x0, y0, to: { x: b.x - b.w / 2 + 20, y: b.y }, bx: rnd(-140, 140), by: rnd(20, 120), rot: rnd(0, TAU), vr: rnd(8, 16), r: rnd(8, 11), life, max: life, fade: 0.08, wait: i * 0.045 };
   }));
+}
+
+// Floating lights behind a game table. They drift slowly and rush upwards on a win.
+export function ambience(stage, color = '#ffd98a', n = 26) {
+  const c = document.createElement('canvas');
+  c.className = 'amb';
+  stage.prepend(c);
+  const g = c.getContext('2d');
+  const dots = Array.from({ length: n }, () => ({ x: Math.random(), y: Math.random(), r: rnd(1, 3.4), v: rnd(0.008, 0.03), p: rnd(0, TAU), far: Math.random() < 0.22 }));
+  let w = 0, h = 0, t0 = performance.now(), rush = 0;
+  stage._rush = () => { rush = 1; };
+  function frame(now) {
+    if (!c.isConnected) return;
+    requestAnimationFrame(frame);
+    if (now - t0 < 30 || reduced() || document.hidden) return; // 30 fps is enough for something this slow
+    const dt = Math.min(0.1, (now - t0) / 1000); t0 = now;
+    if (c.clientWidth !== w || c.clientHeight !== h) { w = c.width = c.clientWidth; h = c.height = c.clientHeight; }
+    rush = Math.max(0, rush - dt * 0.8);
+    g.clearRect(0, 0, w, h);
+    g.globalCompositeOperation = 'lighter';
+    const dot = glowDot(color);
+    for (const d of dots) {
+      d.y -= d.v * dt * (1 + rush * 26); d.x += Math.sin(now / 2600 + d.p) * 0.0005;
+      if (d.y < -0.08) { d.y = 1.08; d.x = Math.random(); }
+      const size = d.far ? d.r * 26 : d.r * 7;
+      g.globalAlpha = (d.far ? 0.07 : 0.4) * (0.6 + 0.4 * Math.sin(now / 900 + d.p * 3)) + rush * 0.25;
+      g.drawImage(dot, d.x * w - size / 2, d.y * h - size / 2, size, size);
+    }
+    g.globalAlpha = 1;
+  }
+  requestAnimationFrame(frame);
+}
+
+// Tiles lean towards the pointer and catch the light. One listener for the whole page.
+export function installTilt(selector) {
+  if (!matchMedia('(hover: hover)').matches) return;
+  let el = null;
+  const drop = () => { if (el) { el.classList.remove('tilt'); for (const k of ['--rx', '--ry', '--gx', '--gy', '--px', '--py']) el.style.removeProperty(k); } el = null; };
+  addEventListener('pointermove', (e) => {
+    const t = e.target.closest && e.target.closest(selector);
+    if (t !== el) drop();
+    if (!t || reduced()) return;
+    el = t;
+    const r = t.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    t.classList.add('tilt');
+    t.style.setProperty('--rx', ((0.5 - y) * 15).toFixed(2) + 'deg'); t.style.setProperty('--ry', ((x - 0.5) * 17).toFixed(2) + 'deg');
+    t.style.setProperty('--gx', (x * 100).toFixed(1) + '%'); t.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
+    t.style.setProperty('--px', ((0.5 - x) * 12).toFixed(1) + 'px'); t.style.setProperty('--py', ((0.5 - y) * 12).toFixed(1) + 'px');
+  }, { passive: true });
+  document.addEventListener('pointerleave', drop);
+}
+
+// Buttons answer the press with a ripple from the exact spot that was touched.
+export function installRipple() {
+  addEventListener('pointerdown', (e) => {
+    const b = e.target.closest && e.target.closest('.btn');
+    if (!b || b.disabled || reduced()) return;
+    const r = b.getBoundingClientRect(), i = document.createElement('i');
+    i.className = 'ripple'; i.style.left = e.clientX - r.left + 'px'; i.style.top = e.clientY - r.top + 'px'; i.style.setProperty('--s', Math.max(r.width, r.height) * 2.2 + 'px');
+    b.append(i);
+    setTimeout(() => i.remove(), 600);
+  }, { passive: true });
 }

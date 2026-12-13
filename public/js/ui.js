@@ -1,6 +1,7 @@
 import { sound } from './sound.js';
 import * as fx from './fx.js';
 import { art, artColors, icon } from './art.js';
+import { cardFace, suitPip } from './sprites.js';
 
 export const { confetti } = fx;
 
@@ -68,9 +69,10 @@ export function gameShell(container, game, { felt = false } = {}) {
     </div>
     <div class="game-layout">
       <aside class="panel controls"></aside>
-      <section class="stage ${felt ? 'felt' : ''}"><div class="result-banner"></div></section>
+      <section class="stage ${felt ? 'felt' : ''}" data-game="${game.id}" style="${artColors(game.id)}"><div class="result-banner"></div></section>
     </div></div>`);
   container.append(el);
+  if (!['fish', 'penalty', 'sports'].includes(game.id)) fx.ambience($('.stage', el), felt ? '#ffe9b0' : '#ffcf80');
   return { controls: $('.controls', el), stage: $('.stage', el), banner: $('.result-banner', el) };
 }
 
@@ -99,35 +101,49 @@ export function showBanner(banner, res, cur, extra = '') {
 export function celebrate(res) {
   if (!res || !res.done) return;
   if (res.payout > res.bet) {
+    $('.stage')?._rush?.();
     fx.coinsToBalance($('.stage'), Math.min(22, 5 + Math.round(res.mult * 1.5)));
     if (res.mult >= 10) { sound.bigWin(); confetti(160); bigWin(res); } else { sound.win(); if (res.mult >= 3) confetti(90); }
   } else if (res.payout < res.bet) sound.lose();
 }
 
-// Full-screen "BIG WIN" moment: the amount counts up and the title climbs through the tiers it passes.
+// Full-screen "BIG WIN" moment: the title drops in letter by letter, the amount counts up, and the
+// title climbs through the tiers it passes. It never blocks clicks, so play can continue.
 let bigWinEl = null;
+const letters = (t) => [...t].map((c, i) => `<i style="--i:${i}">${c === ' ' ? '&nbsp;' : c}</i>`).join('');
 export function bigWin(res) {
   if (bigWinEl) bigWinEl.remove();
   const profit = Math.max(0, res.payout - res.bet);
-  const titles = ['BIG WIN', 'MEGA WIN', 'LEGENDARY WIN'];
+  const titles = ['Big Win', 'Mega Win', 'Legendary Win'];
   const tier = res.mult >= 100 ? 2 : res.mult >= 50 ? 1 : 0;
-  const el = html(`<div class="bigwin" role="status"><div class="bw-rays"></div>
-    <div class="bw-box"><div class="bw-title">${titles[0]}</div><div class="bw-amt">+<span>0</span></div><div class="bw-mult">${Math.floor(res.mult * 100) / 100}x</div></div></div>`);
+  const el = html(`<div class="bigwin t0" role="status"><div class="bw-rays"></div><div class="bw-rays two"></div><div class="bw-halo"></div>
+    <div class="bw-box"><div class="bw-title" aria-label="${titles[tier]}">${letters(titles[0])}</div><div class="bw-amt">+<span>0</span></div><div class="bw-mult">${Math.floor(res.mult * 100) / 100}x your bet</div></div></div>`);
   document.body.append(el);
   bigWinEl = el;
   const title = $('.bw-title', el);
   const span = $('.bw-amt span', el);
-  const dur = 1400 + tier * 700;
+  const dur = 1700 + tier * 900;
   let shown = 0;
-  fx.coinFountain(50 + tier * 45, 1 + tier * 0.6);
+  const cx = innerWidth / 2, cy = innerHeight * 0.46;
+  const slam = (k) => {
+    fx.burst(cx, cy, { n: 70, speed: 1000 * k, size: 5, life: 1 });
+    fx.burst(cx, cy, { n: 40, kind: 'glow', speed: 620 * k, size: 5, gravity: -40, drag: 1.8, life: 1.7 });
+    fx.ring(cx, cy, { r: 460 * k, w: 16, life: 0.75 });
+    fx.ring(cx, cy, { r: 320 * k, w: 6, life: 0.95, color: '#fff2b3', wait: 0.08 });
+  };
+  fx.coinFountain(56 + tier * 45, 1.1 + tier * 0.7);
+  slam(1);
+  let tick = 0;
   fx.tween(dur, (e, k) => {
     span.textContent = fmt(Math.round(profit * e));
+    const now = performance.now();
+    if (k < 1 && now - tick > 75 && el.isConnected) { tick = now; sound.count(k); }
     const t = Math.min(tier, Math.floor(k * (tier + 1)));
     if (t > shown) { // step up to the next title with a fresh slam
       shown = t;
-      title.textContent = titles[t];
-      fx.replay(title, 'slam');
-      if (el.isConnected) { fx.burst(innerWidth / 2, innerHeight / 2, { n: 60, speed: 900, size: 5, life: 1 }); fx.ring(innerWidth / 2, innerHeight / 2, { r: 420, w: 14, life: 0.7 }); sound.reelStop(); }
+      title.innerHTML = letters(titles[t]);
+      el.className = 'bigwin t' + t;
+      if (el.isConnected) { slam(1 + t * 0.2); sound.tier(t); }
     }
   }).then(() => fx.replay($('.bw-amt', el), 'slam'));
   const close = () => {
@@ -136,7 +152,7 @@ export function bigWin(res) {
     setTimeout(() => el.remove(), 350);
     if (bigWinEl === el) bigWinEl = null;
   };
-  setTimeout(close, dur + 1300); // never blocks clicks (pointer-events: none), so play can continue
+  setTimeout(close, dur + 1500);
 }
 
 // Replace a list's HTML, animating only rows that weren't there before.
@@ -188,8 +204,8 @@ export function cardEl(c, { flip = false, delay = 0 } = {}) {
   if (!c) el = html(`<div class="card back"></div>`);
   else {
     const r = RANKS[c.r] || c.r;
-    const s = SUITS[c.s];
-    el = html(`<div class="card ${c.s === 1 || c.s === 2 ? 'red' : ''} ${flip ? 'flip' : ''}"><div class="tl">${r}<small>${s}</small></div><div class="c">${s}</div></div>`);
+    const corner = `${r}<small>${suitPip(c.s)}</small>`;
+    el = html(`<div class="card ${c.s === 1 || c.s === 2 ? 'red' : ''} ${c.r > 10 ? 'court' : ''} ${flip ? 'flip' : ''}" role="img" aria-label="${cardText(c)}"><div class="tl">${corner}</div>${cardFace(c.r, c.s)}<div class="tl br">${corner}</div></div>`);
   }
   if (delay) el.style.setProperty('--d', `${delay}ms`);
   el.addEventListener('animationend', (e) => { if (e.target === el && !e.pseudoElement) el.classList.add('dealt'); });

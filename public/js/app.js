@@ -34,6 +34,8 @@ import horses from './games/horses.js';
 import sports from './games/sports.js';
 import { live, liveState } from './live.js';
 import { art, artColors, icon, installArt } from './art.js';
+import { installSprites } from './sprites.js';
+import { velvetStage } from './velvet.js';
 import { renderRewards } from './rewards.js';
 import { renderFriends } from './friends.js';
 import { renderShop } from './shop.js';
@@ -517,7 +519,8 @@ const FILTERS = [
   ['skill', 'Action', ['fish', 'penalty', 'chicken', 'pump', 'horses', 'livecrash']],
   ['quick', 'Quick play', ['slots', 'plinko', 'scratch', 'keno', 'limbo', 'dice', 'coinflip', 'duel']],
 ];
-const gameTile = (g, tag, resume = false, live = false) => `<a class="gc ${live ? 'gc-live' : ''}" href="#/play/${g.id}" data-id="${g.id}" style="${artColors(g.id)}">
+const miniArt = (g) => `<span class="mini-art" style="${artColors(g.id)}">${art(g.id)}</span>`;
+const gameTile = (g, tag, resume = false, live = false, wide = false) => `<a class="gc ${live ? 'gc-live' : ''} ${wide ? 'wide' : ''}" href="#/play/${g.id}" data-id="${g.id}" style="${artColors(g.id)}">
   <div class="gc-art">${art(g.id)}</div>${tag ? `<span class="gc-tag ${resume ? 'resume' : ''}">${tag}</span>` : ''}
   <div class="gc-text"><h3>${g.name}</h3>${live ? `<div class="gc-live-text" data-live="${g.id}">${liveCount(g.id)}</div>` : ''}<p>${g.desc}</p></div></a>`;
 
@@ -541,6 +544,7 @@ function liveCount(id) {
   return n ? `${n} open duel${n === 1 ? '' : 's'}` : 'Start a duel';
 }
 
+const WIDE = new Set(['fish', 'penalty', 'slots', 'pokerroom']); // the headliners get a double-width tile
 let curtainShown = false; // the curtain only opens once per visit
 async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
@@ -574,15 +578,16 @@ async function renderLobby(root) {
     <section data-sec>
       <div class="section-title"><h2>Live tables</h2><span class="muted" id="lobby-online"><span class="live-dot"></span><b>${liveState.online || 1}</b> online</span></div>
       <div class="live-layout">
-        <div class="gc-grid gc-grid-live">${LIVE_GAMES.map((g) => gameTile(g, '', false, true)).join('')}</div>
+        <div class="gc-grid gc-grid-live">${LIVE_GAMES.map((g) => gameTile(g, '', false, true, WIDE.has(g.id))).join('')}</div>
         <div class="panel feed"><h3>Latest big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
       </div>
     </section>
     <section data-sec>
       <div class="section-title"><h2>House games</h2><span class="muted">${GAMES.length} games</span></div>
-      <div class="gc-grid">${GAMES.map((g) => (u.active.includes(g.id) ? gameTile(g, 'In progress', true) : gameTile(g, ['fish', 'penalty'].includes(g.id) ? 'New' : ''))).join('')}</div>
+      <div class="gc-grid">${GAMES.map((g) => (u.active.includes(g.id) ? gameTile(g, 'In progress', true, false, WIDE.has(g.id)) : gameTile(g, ['fish', 'penalty'].includes(g.id) ? 'New' : '', false, false, WIDE.has(g.id)))).join('')}</div>
     </section>
     <p class="muted finder-none" hidden>No games match that. Try another word or pick "All games".</p></div>`);
+  const opening = !curtainShown;
   curtainShown = true;
   let filter = 'all';
   const applyFilter = () => {
@@ -605,6 +610,10 @@ async function renderLobby(root) {
   }));
   $('.finder-search input', el).addEventListener('input', applyFilter);
   root.append(el);
+  const stopVelvet = velvetStage($('.marquee', el), { open: opening });
+  // Tiles rise into place as they scroll into view.
+  const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); } }), { rootMargin: '0px 0px -6% 0px' });
+  $$('.gc', el).forEach((t, i) => { t.style.setProperty('--d', (i % 7) * 45 + 'ms'); io.observe(t); });
   // Keep the live section fresh while the lobby is open.
   const refreshLive = () => {
     if (!el.isConnected) return;
@@ -617,7 +626,7 @@ async function renderLobby(root) {
   };
   refreshLive();
   const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'jackpotwin'].map((t) => live.on(t, refreshLive));
-  state.cleanup = () => offs.forEach((f) => f());
+  state.cleanup = () => { offs.forEach((f) => f()); stopVelvet(); io.disconnect(); };
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
     const b = html(`<button class="btn btn-primary btn-lg">Claim daily +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
@@ -698,7 +707,7 @@ async function renderProfile(root, tab = 'stats') {
       </div>
       <div class="panel table-wrap" style="margin-top:16px"><table class="table"><thead><tr><th>Game</th><th>Rounds</th><th>Wagered</th><th>Returned</th><th>Net</th></tr></thead><tbody>
         ${GAMES.map((g) => { const p = s.perGame[g.id] || { rounds: 0, wagered: 0, won: 0 }; const n = p.won - p.wagered;
-          return `<tr><td>${g.icon} ${g.name}</td><td>${fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
+          return `<tr><td>${miniArt(g)}${g.name}</td><td>${fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
       </tbody></table></div></div>`));
   }
 
@@ -717,7 +726,7 @@ async function renderProfile(root, tab = 'stats') {
       const { history } = await api.get('/api/history');
       $('.table-wrap', body).innerHTML = history.length ? `<table class="table"><thead><tr><th>When</th><th>Game</th><th>Bet</th><th>Payout</th><th>Profit</th><th>Details</th></tr></thead><tbody>
         ${history.map((h) => { const p = h.payout - h.bet; const g = GAME_BY_ID[h.game];
-          return `<tr><td class="muted">${ui.timeAgo(h.t)}</td><td>${g ? g.icon + ' ' + g.name : esc(h.game)}</td><td>${fmt(h.bet)}</td><td>${fmt(h.payout)}</td>
+          return `<tr><td class="muted">${ui.timeAgo(h.t)}</td><td>${g ? miniArt(g) + g.name : esc(gameName(h.game))}</td><td>${fmt(h.bet)}</td><td>${fmt(h.payout)}</td>
           <td class="${p > 0 ? 'win' : p < 0 ? 'loss' : ''}">${fmtSigned(p)}</td><td class="muted">${esc(h.details || '')}</td></tr>`; }).join('')}
         </tbody></table>` : '<p class="muted">No rounds played yet. Go try a game!</p>';
     } catch (e) { $('.table-wrap', body).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
@@ -867,8 +876,30 @@ function askMotion() {
   }).then((v) => { fx.setMotion(v === 'on'); syncMotion(); });
 }
 
+// Opening a game from a tile: the picture grows out of the tile into the game's header.
+let opener = null;
+document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('a.gc'); opener = t || null; });
+function navigate() {
+  const toGame = /^#\/play\//.test(location.hash) && state.user && !bannedShown;
+  if (!toGame || !document.startViewTransition || fx.reduced() || document.hidden) { opener = null; return render(); }
+  const from = opener && opener.isConnected && opener.querySelector('.gc-art');
+  opener = null;
+  if (from) from.style.viewTransitionName = 'game-art';
+  const vt = document.startViewTransition(() => {
+    if (from) from.style.viewTransitionName = '';
+    render(); // games build their page synchronously
+    const to = $('.gh-art');
+    if (from && to) to.style.viewTransitionName = 'game-art';
+  });
+  vt.ready.catch(() => {});
+  vt.finished.catch(() => {}).then(() => { const to = $('.gh-art'); if (to) to.style.viewTransitionName = ''; });
+}
+
 async function boot() {
   installArt();
+  installSprites();
+  fx.installTilt('.gc');
+  fx.installRipple();
   $$('[data-icon]').forEach((x) => (x.innerHTML = icon(x.dataset.icon)));
   view.innerHTML = '<div class="spinner"></div>';
   try {
@@ -891,7 +922,7 @@ async function boot() {
     state.user = null;
     if (e.data?.banned) { window.addEventListener('hashchange', render); return showBanned(e.data.banned); }
   }
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', navigate);
   render();
   if (state.user?.daily.available) setTimeout(() => ui.toast('Your daily reward is ready! Tap 🎁 to claim.', { icon: '🎁', type: 'gold', ms: 5000 }), 800);
 }

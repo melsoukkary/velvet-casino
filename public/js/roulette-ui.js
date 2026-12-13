@@ -6,12 +6,13 @@ import * as fx from './fx.js';
 export const WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 export const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 export const color = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black');
-export const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#111827'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626']];
+export const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#20222c'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626']];
+export const chipColor = (v) => ([...CHIPS].reverse().find(([n]) => v >= n) || CHIPS[0])[1];
 export const chipLabel = (v) => (v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : String(v));
 
 export function chipSelector(storageKey, onChange) {
   let chip = Number(localStorage.getItem(storageKey)) || 100;
-  const el = html(`<div class="chip-select">${CHIPS.map(([v, c]) => `<button data-v="${v}" style="background:${c}" class="${v === chip ? 'on' : ''}">${chipLabel(v)}</button>`).join('')}</div>`);
+  const el = html(`<div class="chip-select">${CHIPS.map(([v, c]) => `<button data-v="${v}" style="--c:${c}" class="${v === chip ? 'on' : ''}"><b>${chipLabel(v)}</b></button>`).join('')}</div>`);
   $$('button', el).forEach((b) => b.addEventListener('click', () => {
     chip = Number(b.dataset.v);
     localStorage.setItem(storageKey, chip);
@@ -49,14 +50,25 @@ export function makeWheel(wrap) {
   const seg = (Math.PI * 2) / 37;
   const R = 300;
   g.translate(R, R);
+  const TAU = Math.PI * 2;
+  const tint = (a, b, r0, r1) => { const q = g.createRadialGradient(0, 0, r0, 0, 0, r1); q.addColorStop(0, a); q.addColorStop(1, b); return q; };
+  const FILL = { green: tint('#0b5a2c', '#26b566', R * 0.6, R), red: tint('#6f0a1c', '#e0233f', R * 0.6, R), black: tint('#08080c', '#3a3a48', R * 0.6, R) };
   WHEEL.forEach((n, i) => {
     const a0 = -Math.PI / 2 + i * seg - seg / 2;
     g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a0, a0 + seg); g.closePath();
-    g.fillStyle = n === 0 ? '#15803d' : RED.has(n) ? '#b91c1c' : '#18181b'; g.fill();
-    g.strokeStyle = '#d4a63a'; g.lineWidth = 2; g.stroke();
-    g.save(); g.rotate(i * seg); g.fillStyle = '#fff'; g.font = 'bold 26px system-ui'; g.textAlign = 'center'; g.fillText(String(n), 0, -R + 36); g.restore();
+    g.fillStyle = FILL[color(n)]; g.fill();
+    // Number
+    g.save(); g.rotate(i * seg); g.fillStyle = '#fff8e6'; g.font = '700 27px Georgia, serif'; g.textAlign = 'center'; g.fillText(String(n), 0, -R + 38); g.restore();
   });
-  g.beginPath(); g.arc(0, 0, R * 0.68, 0, Math.PI * 2); g.fillStyle = '#3b2410'; g.fill();
+  // The pockets the ball falls into: darker, with a lit floor.
+  g.beginPath(); g.arc(0, 0, R * 0.83, 0, TAU); g.arc(0, 0, R * 0.64, 0, TAU, true); g.fillStyle = 'rgba(0,0,0,.42)'; g.fill();
+  // Brass frets between the pockets.
+  for (let i = 0; i < 37; i++) { g.save(); g.rotate(i * seg + seg / 2); const f = g.createLinearGradient(-2.5, 0, 2.5, 0); f.addColorStop(0, '#8a5817'); f.addColorStop(0.5, '#fff0bd'); f.addColorStop(1, '#8a5817'); g.fillStyle = f; g.fillRect(-1.8, -R, 3.6, R * 0.37); g.restore(); }
+  for (const [r, w] of [[0.985, 9], [0.83, 4], [0.64, 8]]) { g.beginPath(); g.arc(0, 0, R * r, 0, TAU); g.lineWidth = w; g.strokeStyle = '#d9a441'; g.stroke(); g.lineWidth = 1.5; g.strokeStyle = '#fff0bd'; g.stroke(); }
+  // Polished wood cone with inlaid rays.
+  g.beginPath(); g.arc(0, 0, R * 0.63, 0, TAU); g.fillStyle = tint('#8a4a1c', '#3a1a08', 0, R * 0.63); g.fill();
+  for (let i = 0; i < 24; i++) { g.save(); g.rotate((i / 24) * TAU); g.fillStyle = i % 2 ? 'rgba(255,214,140,.10)' : 'rgba(0,0,0,.14)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(-R * 0.082, -R * 0.62); g.lineTo(R * 0.082, -R * 0.62); g.fill(); g.restore(); }
+  for (let i = 0; i < 4; i++) { g.save(); g.rotate((i / 4) * TAU + 0.4); g.fillStyle = '#e8b64c'; g.beginPath(); g.moveTo(-9, 0); g.lineTo(-5, -R * 0.5); g.arc(0, -R * 0.52, 13, Math.PI * 0.75, Math.PI * 0.25); g.lineTo(9, 0); g.fill(); g.fillStyle = '#fff3c9'; g.beginPath(); g.arc(-3, -R * 0.53, 4, 0, TAU); g.fill(); g.restore(); }
   let rot = 0;
   const track = $('.ball-track', wrap);
   const ball = $('.ball', wrap);
@@ -97,7 +109,7 @@ export function chipTracker(board, totalEl, cur) {
     $$('.chip-on', board).forEach((c) => c.remove());
     for (const [k, b] of bets) {
       const cell = board.querySelector(`[data-k="${k}"]`);
-      if (cell) cell.append(html(`<span class="chip-on ${shown.get(k) === b.amount ? 'still' : ''}">${chipLabel(b.amount)}</span>`));
+      if (cell) cell.append(html(`<span class="chip-on ${shown.get(k) === b.amount ? 'still' : ''}" style="--c:${chipColor(b.amount)}"><b>${chipLabel(b.amount)}</b></span>`));
     }
     shown = new Map([...bets].map(([k, b]) => [k, b.amount]));
     if (totalEl) totalEl.textContent = fmt(total()) + ' ' + cur;
