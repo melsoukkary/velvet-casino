@@ -55,6 +55,46 @@ function rtp(game, action, body, n) {
     assert.ok(minesMult(22, 3) > 1000);
   });
 
+  await test('net result matches the real balance change in every solo game', () => {
+    const D = (game, start, body, next) => {
+      const u = fakeUser(1e9); const from = u.balance;
+      for (let i = 0; i < 400; i++) {
+        let r = engine.handle(u, game, start, body);
+        for (let k = 0; k < 60 && !r.done; k++) r = next(u, r, k);
+        assert.ok(r.done, game + ' round ended');
+      }
+      assert.strictEqual(u.balance - from, u.stats.won - u.stats.wagered, game);
+      const p = u.stats.perGame[game];
+      assert.ok(p.rounds === 400 && p.won === u.stats.won && p.wagered === u.stats.wagered, game + ' per-game totals');
+    };
+    const H = (...a) => engine.handle(...a);
+    const tryAll = (u, game, list) => { for (const [a, b] of list) { try { return H(u, game, a, b); } catch { /* not allowed now */ } } throw new Error(game + ' stuck'); };
+    D('dice', 'roll', { bet: 37, target: 50, mode: 'over' });
+    D('coinflip', 'flip', { bet: 37, side: 'heads' });
+    D('roulette', 'spin', { bets: [{ type: 'red', amount: 37 }, { type: 'straight', value: 7, amount: 5 }] });
+    D('keno', 'play', { bet: 37, picks: [1, 2, 3, 4] });
+    D('limbo', 'play', { bet: 37, target: 2.37 });
+    D('wheel', 'spin', { bet: 37, risk: 'medium' });
+    D('slots', 'spin', { bet: 37 });
+    D('plinko', 'drop', { bet: 37, risk: 'high' });
+    D('scratch', 'buy', { bet: 37 });
+    D('baccarat', 'deal', { player: 37, tie: 5, banker: 11 });
+    D('dragontiger', 'deal', { dragon: 37, tie: 5 });
+    D('mines', 'start', { bet: 37, mines: 3 }, (u, r, k) => (k < 3 ? H(u, 'mines', 'reveal', { tile: k }) : H(u, 'mines', 'cashout', {})));
+    D('chicken', 'start', { bet: 37, mode: 'easy' }, (u, r, k) => H(u, 'chicken', k < 2 ? 'step' : 'cashout', {}));
+    D('pump', 'start', { bet: 37, risk: 'low' }, (u, r, k) => H(u, 'pump', k < 2 ? 'pump' : 'cashout', {}));
+    D('penalty', 'start', { bet: 37, mode: 'rookie' }, (u, r, k) => (k < 2 ? H(u, 'penalty', 'kick', { zone: 1 }) : H(u, 'penalty', 'cashout', {})));
+    D('fish', 'start', { bet: 37 }, (u) => H(u, 'fish', 'shoot', { fish: 'minnow' }));
+    D('poker', 'deal', { bet: 37 }, (u) => H(u, 'poker', 'draw', { hold: [true, true, false, false, false], holds: [0, 1] }));
+    D('hilo', 'start', { bet: 37 }, (u, r, k) => tryAll(u, 'hilo', k < 2 ? [['guess', { dir: 'higher', guess: 'higher' }]] : [['cashout', {}], ['guess', { dir: 'lower', guess: 'lower' }]]));
+    D('tower', 'start', { bet: 37, mode: 'easy' }, (u, r, k) => tryAll(u, 'tower', k < 2 ? [['pick', { tile: 0, col: 0 }]] : [['cashout', {}]]));
+    const realNow = Date.now; let skip = 0; // jump the clock so crash rounds end at once
+    Date.now = () => realNow() + skip;
+    try { D('crash', 'start', { bet: 37, autoCashout: 1.5 }, (u) => { skip += 1e7; return H(u, 'crash', 'cashout', {}); }); } finally { Date.now = realNow; }
+    // Doubles and splits take extra bets mid-hand.
+    D('blackjack', 'deal', { bet: 37 }, (u, r, k) => tryAll(u, 'blackjack', k % 2 ? [['stand', {}]] : [['split', {}], ['double', {}], ['stand', {}]]));
+  });
+
   console.log('RTP simulations (house edge sanity checks)');
   await test('dice ≈ 99%', () => { const r = rtp('dice', 'roll', { bet: 100, target: 50, mode: 'over' }, 200000); assert.ok(r > 0.97 && r < 1.01, r); });
   await test('coinflip ≈ 98%', () => { const r = rtp('coinflip', 'flip', { bet: 100, side: 'heads' }, 200000); assert.ok(r > 0.96 && r < 1.0, r); });
@@ -292,6 +332,7 @@ function rtp(game, action, body, n) {
     const won = jp.onRound(u, { game: 'slots', bet: 1000 }, () => 0);
     assert.strictEqual(won, 26010);
     assert.strictEqual(u.balance, 26010);
+    assert.strictEqual(u.stats.jackpotWon, 26010, 'jackpots count in the net result');
     assert.strictEqual(jp.info().pool, 25000);
     assert.strictEqual(wins.length, 1);
     assert.strictEqual(jp.info().wins[0].username, 'J');
@@ -299,6 +340,60 @@ function rtp(game, action, body, n) {
     assert.strictEqual(jp.onRound(u, { game: 'dice', bet: 100 }, () => 1 / 4000 + 1e-9), 0);
     const off = createJackpot({ db: { data: {} }, noWins: true });
     assert.strictEqual(off.onRound(u, { game: 'dice', bet: 1000 }, () => 0), 0);
+  });
+
+  await test('lottery: tickets, weighted draw, missed deadline, banned players', () => {
+    const createLottery = require('../server/lottery');
+    const H = 3600000;
+    let now = 10 * H + 5;
+    const users = {};
+    for (const k of ['a', 'b', 'c']) users[k] = { ...fakeUser(50000), username: k.toUpperCase(), avatar: 'x' };
+    const db = { data: { users } };
+    const msgs = [];
+    const lcfg = { currencyName: 'VB', lotteryPrize: 1000000, lotteryTicketPrice: 1000, lotteryEveryMs: H };
+    const make = () => createLottery({ db, cfg: lcfg, manual: true, clock: () => now, broadcast: (m) => msgs.push(m), isBanned: (u) => !!u.ban });
+    let lot = make();
+    for (const bad of [0, -3, 1.5, 'x', NaN, Infinity, undefined]) assert.throws(() => lot.buy(users.a, bad));
+    assert.throws(() => lot.buy(users.a, 51), /Not enough/);
+    assert.strictEqual(users.a.balance, 50000, 'failed purchases cost nothing');
+    lot.buy(users.a, 10); lot.buy(users.a, 20); lot.buy(users.b, 50);
+    assert.strictEqual(users.a.balance, 20000);
+    assert.strictEqual(users.b.balance, 0, 'can go all in');
+    assert.strictEqual(users.a.history.length, 1, 'purchases in a row share a row');
+    assert.strictEqual(users.a.history[0].bet, 30000);
+    assert.strictEqual(lot.view(users.a).sold, 80);
+    assert.strictEqual(lot.tick(), null, 'not due yet');
+    // Server asleep past several deadlines: one draw, then a fresh deadline in the future.
+    now += 5 * H;
+    lot = make();
+    const win = lot.tick((n) => { assert.strictEqual(n, 80); return 29; });
+    assert.strictEqual(win.username, 'A', 'ticket 29 is the last of A\'s 30');
+    assert.strictEqual(users.a.balance, 1020000);
+    assert.strictEqual(lot.tick(), null, 'only pays once');
+    const v = lot.view(users.b);
+    assert.ok(v.sold === 0 && v.mine === 0 && v.round === 2 && v.remaining > 0 && v.remaining <= H && v.lastMine.count === 50);
+    assert.strictEqual(lot.takeNotice(users.a).amount, 1000000);
+    assert.strictEqual(lot.takeNotice(users.a), null);
+    assert.ok(msgs.some((m) => m.type === 'lotterydraw' && m.win.username === 'A'));
+    // Banned tickets are skipped; an empty draw just rolls over.
+    lot.buy(users.a, 5); lot.buy(users.c, 1); users.a.ban = true; now += H;
+    assert.strictEqual(lot.tick((n) => { assert.strictEqual(n, 1); return 0; }).username, 'C');
+    now += H;
+    assert.strictEqual(lot.tick(), null);
+    assert.strictEqual(lot.view(users.c).round, 4);
+    // The real schedule: weekly, always closing at 00:00 UTC on a Monday (Sunday evening in the US).
+    const real = require('../server/config');
+    // The first one is at least half a week away.
+    for (const [day, end] of [['2026-12-13T23:59:59Z', '21'], ['2026-12-14T00:00:00Z', '21'], ['2026-12-16T12:00:00Z', '21'], ['2026-12-18T12:00:00Z', '28']]) {
+      const at = Date.parse(day);
+      const ends = new Date(at + createLottery({ db: { data: { users } }, cfg: real, manual: true, clock: () => at }).view(users.c).remaining);
+      assert.strictEqual(ends.toISOString(), `2026-12-${end}T00:00:00.000Z`);
+    }
+    // Wins follow ticket counts.
+    users.a.ban = null; users.a.balance = users.b.balance = 1e9;
+    let aWins = 0;
+    for (let i = 0; i < 4000; i++) { lot.buy(users.a, 3); lot.buy(users.b, 1); now += H; if (lot.tick().username === 'A') aWins++; }
+    assert.ok(Math.abs(aWins / 4000 - 0.75) < 0.04, 'A won ' + aWins / 4000);
   });
 
   await test('VIP tiers: cashback on losses, tier-up bonus, PvP excluded', () => {
@@ -905,6 +1000,24 @@ function rtp(game, action, body, n) {
       assert.strictEqual((await call('POST', '/api/live/sports/bet', { legs: [{ game: 'nope', pick: 'home' }], stake: 10 })).status, 400);
       assert.deepStrictEqual((await call('POST', '/api/live/sports/mine')).data.bets, []);
     });
+    await test('lottery and big bets over HTTP', async () => {
+      const me = (await call('GET', '/api/me')).data.user;
+      const l = (await call('GET', '/api/lottery')).data;
+      assert.ok(l.lottery.prize === 1000000 && l.lottery.price === 1000 && l.lottery.mine === 0 && l.notice === null);
+      assert.strictEqual((await call('POST', '/api/lottery/buy', { count: 1e9 })).status, 400);
+      assert.strictEqual((await call('POST', '/api/lottery/buy', { count: -1 })).status, 400);
+      const n = Math.min(2, Math.floor(me.balance / 1000));
+      assert.ok(n >= 1, 'test player can afford a ticket: ' + me.balance);
+      const b = await call('POST', '/api/lottery/buy', { count: n });
+      assert.strictEqual(b.status, 200, JSON.stringify(b.data));
+      assert.strictEqual(b.data.user.balance, me.balance - n * 1000);
+      assert.strictEqual(b.data.user.net, me.net - n * 1000, 'tickets count in the net result');
+      assert.ok(b.data.lottery.mine === n && b.data.lottery.sold >= n);
+      assert.strictEqual((await call('GET', '/api/config')).data.maxBet, 10000000);
+      const over = await call('POST', '/api/game/dice/roll', { bet: 10000001, target: 50, mode: 'over' });
+      assert.ok(over.status === 400 && /Maximum bet/.test(over.data.error));
+      assert.ok(/Not enough/.test((await call('POST', '/api/game/dice/roll', { bet: 9000000, target: 50, mode: 'over' })).data.error), '9M is allowed if you have it');
+    });
     await test('VIP + cashback over HTTP', async () => {
       const me = (await call('GET', '/api/me')).data.user;
       assert.ok(me.vip && me.vip.tier.id && typeof me.vip.cashback === 'number', JSON.stringify(me.vip));
@@ -915,6 +1028,7 @@ function rtp(game, action, body, n) {
         const c = await call('POST', '/api/cashback');
         assert.strictEqual(c.status, 200, JSON.stringify(c.data));
         assert.strictEqual(c.data.amount, v.cashback);
+        assert.strictEqual(c.data.user.stats.cashbackClaimed >= c.data.amount, true);
         assert.strictEqual(c.data.user.vip.cashback, 0);
       }
       assert.strictEqual((await call('POST', '/api/cashback')).status, 400, 'nothing left to claim');
