@@ -17,12 +17,14 @@ const createLive = require('./server/live');
 const createFriends = require('./server/friends');
 const shop = require('./server/shop');
 const createJackpot = require('./server/jackpot');
+const createLottery = require('./server/lottery');
 const createAdmin = require('./server/admin');
 const vip = require('./server/vip');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
 let live = null; // created after the database loads
+let lottery = null; // same
 const jackpot = createJackpot({
   db,
   noWins: !!process.env.NO_JACKPOT_WINS, // tests only: keeps balances predictable
@@ -200,7 +202,17 @@ function migrateUser(u) {
   shop.ensure(u);
   for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
   vip.ensure(u);
+  // Jackpot totals weren't stored before: rebuild them from the saved list of winners.
+  if (u.stats.jackpotWon === undefined) {
+    u.stats.jackpotWon = jackpot.info().wins.filter((w) => w.username === u.username).reduce((a, w) => a + w.amount, 0);
+  }
   return u;
+}
+
+// Everything won back minus everything put in: games, jackpots, lottery and cashback on losses.
+// Free rewards (daily, quests, levels, wheel) and gifts aren't results of playing, so they don't count.
+function netResult({ stats: s }) {
+  return s.won - s.wagered + (s.jackpotWon || 0) + (s.lotteryWon || 0) - (s.lotterySpent || 0) + (s.cashbackClaimed || 0);
 }
 
 function dailyInfo(u) {
@@ -238,6 +250,7 @@ function publicUser(u) {
     balance: u.balance,
     createdAt: u.createdAt,
     stats: u.stats,
+    net: netResult(u),
     achievements: u.achievements,
     daily: dailyInfo(u),
     refill: refillInfo(u),
@@ -449,6 +462,17 @@ route('POST', '/api/refill', (req, res, body, ctx) => {
 // Progressive Jackpot: current pool and recent winners.
 route('GET', '/api/jackpot', () => jackpot.info());
 
+// Velvet Lottery: the current draw, your tickets and recent winners.
+route('GET', '/api/lottery', (req, res, body, ctx) => {
+  const view = lottery.view(ctx.user);
+  return { lottery: view, notice: lottery.takeNotice(ctx.user), balance: ctx.user.balance };
+}, { auth: true });
+route('POST', '/api/lottery/buy', (req, res, body, ctx) => {
+  rateLimit('lottery:' + ctx.user.username, 20, 10000);
+  const bought = lottery.buy(ctx.user, body.count);
+  return { ...bought, lottery: lottery.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+
 // Free Bonus Wheel: one spin every few hours, any balance.
 route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
   const u = ctx.user;
@@ -636,6 +660,7 @@ process.on('SIGTERM', shutdown);
 db.init().then(() => {
   Object.values(db.data.users).forEach(migrateUser);
   live = createLive({ db, engine, cfg: CONFIG });
+  lottery = createLottery({ db, cfg: CONFIG, isBanned: (u) => !!admin.banInfo(u), broadcast: live.broadcast, save: () => db.save() });
   server.listen(CONFIG.port, CONFIG.host, () => {
     console.log(`🎰 Velvet Casino Arcade running at http://localhost:${CONFIG.port}`);
     console.log(`   Data stored in: ${db.mode}`);
