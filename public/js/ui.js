@@ -37,7 +37,7 @@ const coinGlyph = '<img src="/vb.svg" alt="">';
 const GLYPHS = {
   '🪙': () => coinGlyph, '💰': () => coinGlyph, '💸': () => coinGlyph, '🎁': () => icon('gift'), '⭐': () => icon('rewards'), '✨': () => icon('motion'), '🎉': () => icon('motion'),
   '✅': () => icon('check'), '⚠️': () => icon('warn'), '⏰': () => icon('clock'), '⏳': () => icon('clock'), '↩️': () => icon('undo'), '👥': () => icon('friends'), '📨': () => icon('mail'),
-  '🔒': () => icon('lock'), '⛔': () => icon('ban'), '🛍️': () => icon('shop'), '🔥': () => icon('flame'), '🎡': () => art('wheel'), '⚔️': () => art('duel'), '🏟️': () => art('sports'), '🎯': () => art('limbo'),
+  '🔒': () => icon('lock'), '⛔': () => icon('ban'), '🛍️': () => icon('shop'), '🔥': () => icon('flame'), '🎡': () => art('wheel'), '⚔️': () => art('duel'), '🏟️': () => art('sports'), '🎯': () => art('limbo'), '🎟️': () => art('lottery'),
 };
 const GLYPH_TONE = { '✅': 'ok', '⚠️': 'warn', '⛔': 'stop' };
 export const glyph = (e) => (GLYPHS[e] ? `<span class="glyph ${GLYPH_TONE[e] || ''}" aria-hidden="true">${GLYPHS[e]()}</span>` : e);

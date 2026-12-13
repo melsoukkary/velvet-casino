@@ -8,7 +8,7 @@ import { esc, fmt, html } from './ui.js';
 const $ = (sel, el) => el.querySelector(sel);
 const $$ = (sel, el) => [...el.querySelectorAll(sel)];
 
-export async function renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily }) {
+export async function renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound }) {
   const cur = state.config.currencyShort;
   root.innerHTML = '<div class="spinner"></div>';
   let data;
@@ -94,7 +94,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   const slot = $('#login-slot', el);
   if (u.daily.available) {
     const b = html(`<button class="btn btn-primary">Claim +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
-    b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily }); };
+    b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound }); };
     slot.append(b);
   } else slot.append(html(`<span class="muted">Next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
 
@@ -106,6 +106,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       const res = await api.post('/api/cashback');
       state.user = res.user;
       setBalance(res.user.balance);
+      trackRound({ bet: 0, payout: res.amount });
       sound.coin();
       ui.confetti(80);
       ui.toast(`Cashback: <b class="gold">+${fmt(res.amount)} ${esc(cur)}</b>`, { icon: '💸', type: 'gold' });
@@ -160,7 +161,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       ui.toast(`+${fmt(res.reward)} ${esc(cur)} claimed!`, { icon: '🎁', type: 'gold' });
       showUnlocked(res.unlocked);
       onChange();
-      renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily });
+      renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound });
     } catch (e) { ui.toastError(e); b.disabled = false; }
   }));
 }

@@ -6,9 +6,9 @@ import * as fx from './fx.js';
 export const WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 export const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 export const color = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black');
-export const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#20222c'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626']];
+export const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#20222c'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626'], [50000, '#0e7490'], [500000, '#be185d']];
 export const chipColor = (v) => ([...CHIPS].reverse().find(([n]) => v >= n) || CHIPS[0])[1];
-export const chipLabel = (v) => (v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : String(v));
+export const chipLabel = (v) => (v >= 1e6 ? +(v / 1e6).toFixed(1) + 'M' : v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'K' : String(v));
 
 export function chipSelector(storageKey, onChange) {
   let chip = Number(localStorage.getItem(storageKey)) || 100;

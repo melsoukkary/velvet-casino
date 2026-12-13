@@ -41,12 +41,13 @@ import { renderFriends } from './friends.js';
 import { renderShop } from './shop.js';
 import { renderPlayer } from './player.js';
 import { renderAdmin } from './admin.js';
+import { renderLottery, lobbyTicket, loadLottery, watchLottery } from './lottery.js';
 
 const GAMES = [fish, penalty, chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
 const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 // History rows that aren't games.
-const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT', cashback: 'VIP Cashback' };
+const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT', cashback: 'VIP Cashback', lottery: 'Velvet Lottery', liveholdem: "Live Hold'em" };
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -92,6 +93,7 @@ function showUnlocked(list) {
 function showProgress(res) {
   if (!res) return;
   if (res.jackpot) {
+    trackRound({ bet: 0, payout: res.jackpot });
     setTimeout(() => {
       sound.bigWin();
       ui.confetti(220);
@@ -302,6 +304,7 @@ live.on('jackpotwin', (msg) => {
   sound.achievement();
   ui.toast(`💰 <b>${esc(w.username)}</b> just hit the <b class="gold">JACKPOT</b> for <b class="gold">${fmt(w.amount)} ${esc(state.config.currencyShort)}</b> on ${esc(gameName(w.game))}!`, { icon: esc(w.avatar), type: 'gold', ms: 8000 });
 });
+watchLottery({ state, setBalance, trackRound });
 live.on('hello', updateOnline);
 
 // Friends: requests and acceptances.
@@ -550,7 +553,7 @@ async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
   const u = state.user;
   const cur = state.config.currencyShort;
-  const net = u.stats.won - u.stats.wagered;
+  const net = u.net;
   const el = html(`<div class="lobby">
     <section class="marquee ${curtainShown ? '' : 'opening'}">
       <div class="mq-curtain l"></div><div class="mq-curtain r"></div><div class="mq-valance"></div>
@@ -571,6 +574,7 @@ async function renderLobby(root) {
       <a href="#/rewards"><span>Level ${u.level}</span><div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></a>
       <a href="#/rewards"><span>Tasks</span><b class="${u.tasksClaimable ? 'gold' : ''}">${u.tasksClaimable ? 'Claim now' : 'View'}</b></a>
     </div>
+    <div id="lobby-lottery">${lobbyTicket(cur)}</div>
     <div class="finder">
       <div class="finder-tabs" role="tablist">${FILTERS.map(([id, label]) => `<button role="tab" data-f="${id}" aria-selected="${id === 'all'}">${label}</button>`).join('')}</div>
       <label class="finder-search">${icon('search')}<input type="search" placeholder="Search games" aria-label="Search games"></label>
@@ -610,6 +614,7 @@ async function renderLobby(root) {
   }));
   $('.finder-search input', el).addEventListener('input', applyFilter);
   root.append(el);
+  if (!$('#lobby-lottery', el).innerHTML) loadLottery().then(() => { $('#lobby-lottery', el).innerHTML = lobbyTicket(cur); }).catch(() => {});
   const stopVelvet = velvetStage($('.marquee', el), { open: opening });
   // Tiles rise into place as they scroll into view.
   const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); } }), { rootMargin: '0px 0px -6% 0px' });
@@ -649,6 +654,17 @@ async function renderLobby(root) {
     };
     actions.append(b);
   }
+}
+
+// One row per game (live tables included), then jackpots, lottery and cashback, so the rows add up to the net result.
+function statRows(s) {
+  const none = { rounds: 0, wagered: 0, won: 0 };
+  const ids = [...new Set([...GAMES.map((g) => g.id), ...LIVE_GAMES.map((g) => g.id), ...Object.keys(s.perGame)])];
+  const rows = ids.map((id) => [id, s.perGame[id] || none]);
+  if (s.jackpotWon) rows.push(['jackpot', { wagered: 0, won: s.jackpotWon }]);
+  if (s.lotterySpent || s.lotteryWon) rows.push(['lottery', { wagered: s.lotterySpent || 0, won: s.lotteryWon || 0 }]);
+  if (s.cashbackClaimed) rows.push(['cashback', { wagered: 0, won: s.cashbackClaimed }]);
+  return rows;
 }
 
 // ----------------------------- Leaderboard -----------------------------------
@@ -693,7 +709,7 @@ async function renderProfile(root, tab = 'stats') {
   const body = $('.tab-body', el);
 
   if (tab === 'stats') {
-    const net = s.won - s.wagered;
+    const net = u.net;
     const winRate = s.rounds ? Math.round((s.wins / s.rounds) * 100) : 0;
     body.append(html(`<div>
       <div class="stat-strip">
@@ -706,9 +722,11 @@ async function renderProfile(root, tab = 'stats') {
         <div class="stat"><div class="k">Best multiplier</div><div class="v">${s.bestMultiplier}x</div></div>
       </div>
       <div class="panel table-wrap" style="margin-top:16px"><table class="table"><thead><tr><th>Game</th><th>Rounds</th><th>Wagered</th><th>Returned</th><th>Net</th></tr></thead><tbody>
-        ${GAMES.map((g) => { const p = s.perGame[g.id] || { rounds: 0, wagered: 0, won: 0 }; const n = p.won - p.wagered;
-          return `<tr><td>${miniArt(g)}${g.name}</td><td>${fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
-      </tbody></table></div></div>`));
+        ${statRows(s).map(([id, p]) => { const g = GAME_BY_ID[id]; const n = p.won - p.wagered;
+          return `<tr><td>${g ? miniArt(g) : ''}${esc(gameName(id))}</td><td>${p.rounds === undefined ? '' : fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
+      <tr class="me"><td><b>Net result</b></td><td></td><td></td><td></td><td class="${net > 0 ? 'win' : net < 0 ? 'loss' : ''}"><b>${fmtSigned(net)}</b></td></tr>
+        </tbody></table></div>
+        <p class="muted" style="font-size:.85rem">Net result is everything you won back minus everything you bet. Free rewards and gifts aren't counted, so it won't match your balance.</p></div>`));
   }
 
   if (tab === 'achievements') {
@@ -805,7 +823,7 @@ async function render() {
   askMotion();
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   const page = parts[0] || 'lobby';
-  $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'play' ? 'lobby' : page)));
+  $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'play' || page === 'lottery' ? 'lobby' : page)));
   window.scrollTo({ top: 0 });
 
   if (page === 'play' && GAME_BY_ID[parts[1]]) {
@@ -832,6 +850,12 @@ async function render() {
       gameName, gameIcon: (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].icon : '🎲'),
     });
   }
+  if (page === 'lottery') {
+    document.title = 'Velvet Lottery · Velvet Casino Arcade';
+    const cleanup = await renderLottery(root, { state, setBalance, trackRound });
+    if (root.isConnected) state.cleanup = cleanup; else cleanup();
+    return;
+  }
   if (page === 'friends') {
     const cleanup = await renderFriends(root, { state, ctx: pageCtx(), onChange: updateFriendsBadge });
     if (root.isConnected) state.cleanup = cleanup; else cleanup();
@@ -839,7 +863,7 @@ async function render() {
   }
   if (page === 'rewards') {
     return renderRewards(root, {
-      state, setBalance, showUnlocked,
+      state, setBalance, showUnlocked, trackRound,
       onChange: () => { updateRewardsDot(); updateLevelChip(); },
       claimDaily,
     });
