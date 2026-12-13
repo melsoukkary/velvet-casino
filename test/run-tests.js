@@ -62,6 +62,50 @@ function rtp(game, action, body, n) {
   await test('plinko ≈ 99%', () => { for (const risk of ['low', 'medium', 'high']) { const r = rtp('plinko', 'drop', { bet: 100, risk }, 200000); assert.ok(r > 0.93 && r < 1.06, risk + ' ' + r); } });
   await test('roulette red ≈ 97.3%', () => { const r = rtp('roulette', 'spin', { bets: [{ type: 'red', amount: 100 }] }, 200000); assert.ok(r > 0.95 && r < 1.0, r); });
   await test('baccarat banker ≈ 98.9%', () => { const r = rtp('baccarat', 'deal', { banker: 100 }, 200000); assert.ok(r > 0.97 && r < 1.01, r); });
+  await test('deep sea hunter: 97% on every fish, 20 paid shots per dive', () => {
+    const { FISH } = createEngine._test;
+    for (const { id, worth } of FISH.species.slice(0, 6)) {
+      const u = fakeUser(); let back = 0, bets = 0;
+      for (let n = 0; n < 12000; n++) {
+        let r = engine.handle(u, 'fish', 'start', { bet: 1000 });
+        for (let k = 0; k < FISH.shots; k++) { assert.strictEqual(r.state, 'playing'); r = engine.handle(u, 'fish', 'shoot', { fish: id }); }
+        assert.strictEqual(r.state, 'finished'); assert.ok(r.done); assert.ok(!u.active.fish);
+        back += r.payout; bets += r.bet;
+      }
+      assert.ok(Math.abs(back / bets - 0.97) < 0.06, id + ' x' + worth + ' ' + back / bets);
+    }
+    const u = fakeUser();
+    assert.throws(() => engine.handle(u, 'fish', 'shoot', { fish: 'shark' }));
+    engine.handle(u, 'fish', 'start', { bet: 100 });
+    assert.throws(() => engine.handle(u, 'fish', 'start', { bet: 100 }));
+    assert.throws(() => engine.handle(u, 'fish', 'shoot', { fish: 'whale' }));
+    assert.strictEqual(engine.handle(u, 'fish', 'state', {}).left, FISH.shots, 'a bad shot costs nothing');
+  });
+  await test('penalty shootout: RTP per mode, keeper dives to the right place', () => {
+    const { PENALTY, penaltyMult } = createEngine._test;
+    for (const mode of Object.keys(PENALTY.modes)) {
+      const u = fakeUser(); let back = 0, bets = 0;
+      for (let n = 0; n < 60000; n++) {
+        let r = engine.handle(u, 'penalty', 'start', { bet: 1000, mode });
+        for (let k = 0; k < 2 && r.state === 'playing'; k++) {
+          const zone = (n + k) % 6;
+          r = engine.handle(u, 'penalty', 'kick', { zone });
+          assert.strictEqual(r.dive === zone, r.state === 'saved');
+          assert.ok(r.dive >= 0 && r.dive <= 5);
+        }
+        if (r.state === 'playing') r = engine.handle(u, 'penalty', 'cashout', {});
+        assert.ok(r.done && !u.active.penalty);
+        back += r.payout; bets += r.bet;
+      }
+      assert.ok(Math.abs(back / bets - 0.97) < 0.03, mode + ' ' + back / bets);
+    }
+    assert.ok(penaltyMult(1, 'rookie') > 1);
+    const u = fakeUser();
+    assert.throws(() => engine.handle(u, 'penalty', 'cashout', {}));
+    engine.handle(u, 'penalty', 'start', { bet: 100, mode: '__proto__' });
+    assert.throws(() => engine.handle(u, 'penalty', 'cashout', {}), 'no cash out before a goal');
+    for (const zone of [-1, 6, 'x', null, 2.5]) if (zone !== null && zone !== 2.5) assert.throws(() => engine.handle(u, 'penalty', 'kick', { zone }));
+  });
   await test('blackjack basic flow + money conservation', () => {
     const u = fakeUser(1e6);
     for (let i = 0; i < 20000; i++) {
@@ -771,6 +815,14 @@ function rtp(game, action, body, n) {
       assert.ok(p.done);
       const s = await g('scratch', 'buy', { bet: 10 });
       assert.strictEqual(s.cells.length, 9);
+    let fi = await g('fish', 'start', { bet: 20 });
+    assert.strictEqual(fi.left, 20);
+    while (fi.state === 'playing') { fi = await g('fish', 'shoot', { fish: 'minnow' }); await new Promise((r) => setTimeout(r, 140)); }
+    assert.ok(fi.done && fi.left === 0);
+    let pk = await g('penalty', 'start', { bet: 10, mode: 'rookie' });
+    pk = await g('penalty', 'kick', { zone: 2 });
+    if (pk.state === 'playing') pk = await g('penalty', 'cashout', {});
+    assert.ok(pk.done);
       const d = await g('dragontiger', 'deal', { dragon: 10, tie: 5 });
       assert.ok(['dragon', 'tiger', 'tie'].includes(d.winner));
     });
