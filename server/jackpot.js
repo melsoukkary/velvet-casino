@@ -39,6 +39,7 @@ function createJackpot({ db, onWin = () => {}, onPool = () => {}, noWins = false
     const amount = j.pool;
     user.balance += amount;
     user.stats.jackpots = (user.stats.jackpots || 0) + 1;
+    user.stats.jackpotWon = (user.stats.jackpotWon || 0) + amount;
     user.history.unshift({ t: Date.now(), game: 'jackpot', bet: 0, payout: amount, details: `JACKPOT! Won ${amount} on ${ev.game}` });
     const win = { username: user.username, avatar: user.avatar, amount, game: ev.game, t: Date.now() };
     j.wins.unshift(win);

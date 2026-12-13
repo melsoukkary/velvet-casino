@@ -12,7 +12,14 @@ module.exports = {
 
   startingBalance: 10000,
   minBet: 1,
-  maxBet: 100000,
+  maxBet: 10000000,
+
+  // Velvet Lottery: one winner takes the prize. Drawn every week when Sunday ends (UTC),
+  // which is Sunday evening in the US. The offset is what makes the week end on a Sunday.
+  lotteryPrize: 1000000,
+  lotteryTicketPrice: 1000,
+  lotteryEveryMs: Number(process.env.LOTTERY_EVERY_MS) || 7 * 24 * 60 * 60 * 1000,
+  lotteryOffsetMs: 4 * 24 * 60 * 60 * 1000,
 
   // Daily login reward: base + streakBonus * (streak - 1), streak capped at dailyStreakMax.
   dailyBase: 1000,
