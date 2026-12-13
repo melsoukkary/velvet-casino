@@ -1,12 +1,13 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const LANE_W = 78;
 const CARS = ['🚗', '🚕', '🚙', '🚌', '🚓', '🚚', '🏎️', '🚐'];
 
 export default {
-  id: 'chicken', name: 'Chicken Dash', icon: '🐔', tag: 'NEW',
+  id: 'chicken', name: 'Chicken Dash', icon: '🐔', tag: 'CROSS & CASH',
   desc: 'Help the chicken cross the highway. Every lane boosts your multiplier. Cash out before you get flattened!',
   mount(view, ctx) {
     const MODES = ctx.config.games.chicken;
@@ -109,7 +110,7 @@ export default {
       if (res.state === 'hit') {
         // Hop into the lane, then a car comes through.
         placeHen(res.lane);
-        await sleep(320);
+        await sleep(360);
         const lane = road.querySelector(`.lane[data-l="${res.lane}"]`);
         lane && lane.classList.add('crash');
         sound.honk();
@@ -117,14 +118,16 @@ export default {
         sound.boom();
         $('#hen', road).classList.add('splat');
         $('#hen span', road).textContent = '💥';
-        stage.classList.add('shake');
-        setTimeout(() => stage.classList.remove('shake'), 500);
+        fx.explode($('#hen', road), 0.8);
+        fx.pop($('#hen', road), { n: 22, kind: 'paper', colors: ['#ffffff', '#fef3c7', '#e5e7eb'], speed: 420, size: 5, gravity: 260, life: 1.6 });
+        fx.replay(stage, 'shake', 500);
         busy = false;
         return finish(res);
       }
       placeHen(res.lane);
-      await sleep(200);
+      await sleep(300);
       busy = false;
+      fx.pop(road.querySelector(`.lane[data-l="${res.lane}"] .manhole`), { n: 14, speed: 240, color: '#22c55e', colors: ['#86efac', '#fde68a', '#ffffff'] });
       if (res.state === 'cashed') return finish(res);
       render(res);
     }

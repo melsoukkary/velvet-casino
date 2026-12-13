@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, html, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const pct = (p) => (p * 100).toFixed(1) + '%';
 
@@ -36,11 +37,16 @@ export default {
       cardBox.append(el);
       sound.card();
     }
+    // Only the newest card slides in; the ones already in the trail stay put.
+    let trailLen = 0;
     function trail(history) {
       $('#trail', stage).innerHTML = '';
-      history.slice(-10).forEach((h) => {
+      const first = Math.max(0, history.length - 10);
+      const grew = history.length > trailLen;
+      trailLen = history.length;
+      history.slice(-10).forEach((h, i) => {
         const el = html(`<div class="trail-item"></div>`);
-        const c = ui.cardEl(h.card); c.classList.add('mini-card'); el.append(c);
+        const c = ui.cardEl(h.card); c.classList.add('mini-card'); if (!grew || first + i < history.length - 1) c.classList.add('dealt'); el.append(c);
         el.append(html(`<span>${h.dir === 'higher' ? '▲' : h.dir === 'lower' ? '▼' : '⏭'}</span>`));
         $('#trail', stage).append(el);
       });
@@ -75,15 +81,15 @@ export default {
       const res = await ctx.play('hilo', action, body).catch(() => null);
       busy = false;
       if (!res) { setPlaying(st); return; }
-      showCard(res.card);
+      if (action !== 'cashout') showCard(res.card); // cashing out keeps the same card
       trail(res.history || []);
       if (res.state === 'playing') {
-        if (action === 'guess' && body.dir !== 'skip') sound.gem();
+        if (action === 'guess' && body.dir !== 'skip') { sound.gem(); fx.pop(cardBox, { n: 24, speed: 380, color: '#22c55e', r: 130, colors: ['#86efac', '#22c55e', '#ffffff'] }); }
         setPlaying(res);
         return;
       }
       ui.showBanner(banner, res, ctx.cur, res.state === 'bust' ? 'Wrong guess!' : 'Cashed out');
-      if (res.state === 'bust') sound.lose();
+      if (res.state === 'bust') { sound.lose(); fx.replay(stage, 'shake', 500); }
       ctx.settle(res, { effects: res.state !== 'bust' });
       setPlaying(null);
       $('#mult', controls).textContent = res.state === 'cashed' ? res.mult.toFixed(2) + 'x' : '0.00x';

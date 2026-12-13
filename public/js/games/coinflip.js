@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
-import { $, $$, html, fmt, sleep } from '../ui.js';
+import { $, $$, html, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'coinflip', name: 'Coin Flip', icon: '🪙', tag: '1.96x',
@@ -43,11 +44,11 @@ export default {
       if (!res) { busy = false; $('#flip', controls).disabled = false; return; }
       sound.coin();
       // Spin at least 5 full turns and land on the right face.
-      const base = Math.ceil(rot / 360) * 360 + 360 * 5;
-      rot = base + (res.result === 'tails' ? 180 : 0);
-      coin.style.transition = 'transform 1.6s cubic-bezier(.2,.8,.25,1)';
-      coin.style.transform = `rotateY(${rot}deg)`;
-      await sleep(1650);
+      const from = rot % 360;
+      rot = 360 * 6 + (res.result === 'tails' ? 180 : 0);
+      fx.replay(coin.closest('.coin-scene'), 'toss', 1600);
+      await fx.tween(1500, (e) => { coin.style.transform = `rotateX(${Math.sin(e * Math.PI) * 28}deg) rotateY(${from + (rot - from) * e}deg)`; }, (k) => 1 - Math.pow(1 - k, 1.7));
+      fx.pop(coin, { n: 20, speed: 330, color: '#f5c542', angle: -Math.PI / 2, spread: 3.4 });
       streak = res.win ? streak + 1 : 0;
       $('#streak', stage).textContent = `Win streak: ${streak}${streak >= 3 ? ' 🔥' : ''}`;
       ui.pill($('#hist', stage), res.result === 'heads' ? '👑' : '⭐', res.win ? 'g' : 'r', 16);

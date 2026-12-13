@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 // Performance notes: the pegs and slots are drawn once to an offscreen canvas; balls use a
 // pre-rendered sprite (no per-frame shadow blur); the animation loop sleeps when nothing moves;
@@ -23,6 +24,7 @@ export default {
     let alive = true;
     let auto = 0;
     const flash = new Map(); // slot -> time
+    const pegs = []; // pegs lit by a recent hit: { x, y, t }
 
     const bet = ui.betControl('plinko', ctx);
     controls.append(bet.el);
@@ -45,14 +47,14 @@ export default {
     const pegY = (row) => top + row * vs;
     const slotX = (i) => W / 2 + (i - ROWS / 2) * s;
     const slotY = () => top + ROWS * vs - vs * 0.15;
-    const colorFor = (m) => (m >= 10 ? '#f59e0b' : m >= 2 ? '#d97706' : m >= 1 ? '#7c3aed' : '#4c1d95');
+    const colorFor = (m) => (m >= 10 ? '#f59e0b' : m >= 2 ? '#d97706' : m >= 1 ? '#a3213f' : '#6d1230');
 
     function drawSlot(c, i, m, bump) {
       const sw = s * 0.92, sh = Math.max(22, s * 0.7);
       const x = slotX(i) - sw / 2, y = slotY() + bump;
       c.fillStyle = colorFor(m);
       c.beginPath(); c.roundRect ? c.roundRect(x, y, sw, sh, 6) : c.rect(x, y, sw, sh); c.fill();
-      c.fillStyle = m >= 1 && m < 2 ? '#fff' : m >= 1 ? '#1a0f00' : '#e9ddff';
+      c.fillStyle = m >= 1 && m < 2 ? '#fff' : m >= 1 ? '#1a0f00' : '#f3dfd0';
       c.fillText(m + (s > 40 ? 'x' : ''), x + sw / 2, y + sh / 2);
     }
     function setFont(c) { c.font = `800 ${Math.max(9, s * 0.27)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; }
@@ -61,7 +63,7 @@ export default {
       board.width = canvas.width; board.height = canvas.height;
       bg.setTransform(dpr, 0, 0, dpr, 0, 0);
       bg.clearRect(0, 0, W, H);
-      bg.fillStyle = '#e9ddff';
+      bg.fillStyle = '#f3dfd0';
       const pr = Math.max(2.5, s * 0.09);
       bg.beginPath();
       for (let r = 0; r < ROWS; r++) for (let k = 0; k < r + 3; k++) { bg.moveTo(pegX(r, k) + pr, pegY(r)); bg.arc(pegX(r, k), pegY(r), pr, 0, Math.PI * 2); }
@@ -89,6 +91,8 @@ export default {
       vs = (H - 80) / (ROWS + 0.5);
       top = 30;
       buildBoard();
+      pegs.length = 0;
+      for (const b of balls) { b.pts = pathFor(b.res); b.trail.length = 0; }
       kick();
     }
 
@@ -114,6 +118,13 @@ export default {
           drawSlot(g, i, TABLES[risk][i], 6 * (1 - k));
         }
       }
+      for (let i = pegs.length - 1; i >= 0; i--) {
+        const k = (now - pegs[i].t) / 380;
+        if (k >= 1) { pegs.splice(i, 1); continue; }
+        g.globalAlpha = (1 - Math.max(0, k)) * 0.9; g.fillStyle = '#ff9fd0';
+        g.beginPath(); g.arc(pegs[i].x, pegs[i].y, Math.max(3, s * 0.1) * (1 + Math.max(0, k) * 1.6), 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
       const off = br + 10;
       for (const b of balls) {
         const t = (now - b.start) / b.segMs;
@@ -122,16 +133,23 @@ export default {
         const a = b.pts[i], c = b.pts[i + 1];
         const x = a[0] + (c[0] - a[0]) * f;
         const y = a[1] + (c[1] - a[1]) * f * f - Math.sin(Math.PI * f) * vs * 0.35;
-        if (i !== b.lastSeg) { b.lastSeg = i; if (i > 0 && i < b.pts.length - 1) pegSound(now); }
+        if (i !== b.lastSeg) { b.lastSeg = i; if (i > 0 && i < b.pts.length - 1) { pegSound(now); pegs.push({ x: a[0], y: a[1] + s * 0.3, t: now }); } }
+        if (!fx.reduced()) {
+          b.trail.push(x, y); if (b.trail.length > 16) b.trail.splice(0, 2);
+          g.fillStyle = '#ff4fa3';
+          for (let j = 0; j < b.trail.length - 2; j += 2) { const q = (j + 2) / b.trail.length; g.globalAlpha = q * 0.3; g.beginPath(); g.arc(b.trail[j], b.trail[j + 1], br * q * 0.9, 0, Math.PI * 2); g.fill(); }
+          g.globalAlpha = 1;
+        }
         g.drawImage(sprite, x - off, y - off, sprite.width / dpr, sprite.height / dpr);
         if (t >= b.pts.length - 1 && !b.done) { b.done = true; b.onLand(); }
       }
       for (let i = balls.length - 1; i >= 0; i--) if (balls[i].done) balls.splice(i, 1);
-      if (balls.length || flash.size) requestAnimationFrame(draw);
+      if (balls.length || flash.size || pegs.length) requestAnimationFrame(draw);
       else running = false;
     }
 
-    function launch(res) {
+    // Ball path in pixels. Rebuilt on resize so balls in the air stay on the pegs.
+    function pathFor(res) {
       const pts = [[W / 2 + (Math.random() - 0.5) * 4, top - vs * 0.8]];
       let rights = 0;
       for (let r = 0; r < ROWS; r++) {
@@ -139,10 +157,18 @@ export default {
         rights += res.path[r];
       }
       pts.push([slotX(res.slot), slotY() + 4]);
+      return pts;
+    }
+    function launch(res) {
       balls.push({
-        pts, start: performance.now(), segMs: 150, lastSeg: -1, done: false,
+        res, trail: [], pts: pathFor(res), start: performance.now(), segMs: 150, lastSeg: -1, done: false,
         onLand: () => {
           flash.set(res.slot, performance.now());
+          if (res.multiplier >= 2) {
+            const r = canvas.getBoundingClientRect();
+            fx.burst(r.left + slotX(res.slot), r.top + slotY(), { n: Math.min(46, 14 + res.multiplier * 2), speed: 420, angle: -Math.PI / 2, spread: 1.8 });
+            if (res.multiplier >= 10) fx.ring(r.left + slotX(res.slot), r.top + slotY() + 10, { r: 150, w: 10 });
+          }
           ui.pill($('#hist', stage), res.multiplier + 'x', res.multiplier >= 1 ? (res.multiplier >= 2 ? 'y' : 'g') : 'r', 14);
           if (res.multiplier >= 10) ui.showBanner(banner, res, ctx.cur);
           // Many balls land close together: keep the sound/confetti for the notable ones.

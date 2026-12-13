@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
-import { $, $$, html, esc, fmt, sleep } from '../ui.js';
+import { $, $$, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 import { live, liveState } from '../live.js';
 import { attachEmotes } from '../emotes.js';
 
@@ -46,7 +47,7 @@ export default {
       // Challenges sent to me first, then everything else.
       const forMe = (d) => d.to && d.to.toLowerCase() === me.toLowerCase();
       const sorted = [...open].sort((a, b) => forMe(b) - forMe(a));
-      $('#open', stage).innerHTML = sorted.length ? sorted.map((d) => `<div class="duel-card ${d.username === me ? 'mine' : ''} ${forMe(d) ? 'for-me' : ''}">
+      ui.swapList($('#open', stage), sorted.length ? sorted.map((d) => `<div class="duel-card ${d.username === me ? 'mine' : ''} ${forMe(d) ? 'for-me' : ''}" data-key="${d.id}">
           <span class="av wav ${ui.frameClass(d.frame)}">${esc(d.avatar)}</span>
           <div class="grow">${ui.who(d, { avatar: false, level: true })}
             ${d.to ? `<span class="private-tag">🔒 ${forMe(d) ? 'Challenge for you' : `For ${esc(d.to)}`}</span>` : ''}
@@ -57,7 +58,7 @@ export default {
             : forMe(d)
               ? `<button class="btn btn-sm btn-primary" data-join="${d.id}">Accept · ${d.side === 'heads' ? '⭐' : '👑'}</button><button class="btn btn-sm" data-decline="${d.id}">Decline</button>`
               : `<button class="btn btn-sm btn-primary" data-join="${d.id}">Join · ${d.side === 'heads' ? '⭐' : '👑'}</button>`}
-        </div>`).join('') : '<p class="muted">No open duels. Create one!</p>';
+        </div>`).join('') : '<p class="muted">No open duels. Create one!</p>');
     }
     function renderRecent() {
       const rec = liveState.duels.recent || [];
@@ -75,11 +76,12 @@ export default {
       setSide('#dr', d.joiner);
       sound.coin();
       const coin = $('#coin', stage);
-      rot = Math.ceil(rot / 360) * 360 + 360 * 5 + (d.result === 'tails' ? 180 : 0);
-      coin.style.transition = 'transform 1.6s cubic-bezier(.2,.8,.25,1)';
-      coin.style.transform = `rotateY(${rot}deg)`;
-      await sleep(1650);
+      const from = rot % 360;
+      rot = 360 * 6 + (d.result === 'tails' ? 180 : 0);
+      fx.replay(coin.closest('.coin-scene'), 'toss', 1600);
+      await fx.tween(1500, (e) => { coin.style.transform = `rotateX(${Math.sin(e * Math.PI) * 28}deg) rotateY(${from + (rot - from) * e}deg)`; }, (k) => 1 - Math.pow(1 - k, 1.7));
       if (!alive) return;
+      fx.pop(coin, { n: 20, speed: 330, color: '#f5c542', angle: -Math.PI / 2, spread: 3.4 });
       $('#dl', stage).classList.add(d.winner === d.creator.username ? 'won' : 'lost');
       $('#dr', stage).classList.add(d.winner === d.joiner.username ? 'won' : 'lost');
     }

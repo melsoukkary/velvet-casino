@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'tower', name: 'Tower', icon: '🏰', tag: '8 LEVELS',
@@ -61,6 +62,7 @@ export default {
 
     function reveal(res) {
       res.bombs.forEach((cols, lv) => {
+        row(lv).style.setProperty('--d', Math.abs(lv - (res.picks.length - 1)) * 70 + 'ms');
         row(lv).querySelectorAll('.ttile').forEach((t, c) => {
           if (cols.includes(c)) { if (res.picks[lv] === c) { t.className = 'ttile boom'; t.textContent = '💥'; } else { t.className = 'ttile trap ghost'; t.textContent = '☠️'; } }
           else if (res.picks[lv] === c) { t.className = 'ttile safe'; t.textContent = '💎'; }
@@ -97,7 +99,7 @@ export default {
       render(null);
       $('#cur', controls).textContent = res.state === 'cashed' ? res.mult.toFixed(2) + 'x' : '0.00x';
       $('#next', controls).textContent = '–';
-      if (res.state === 'bust') sound.boom(); else sound.cashout();
+      if (res.state === 'bust') { sound.boom(); fx.explode($('.ttile.boom', stage)); fx.replay(stage, 'shake', 500); } else sound.cashout();
       ui.showBanner(banner, res, ctx.cur, res.state === 'bust' ? 'You fell!' : `Level ${res.picks.length}`);
       ctx.settle(res, { effects: res.state !== 'bust' });
     }
@@ -110,7 +112,8 @@ export default {
       const res = await ctx.play('tower', 'pick', { col: Number(t.dataset.c) }).catch(() => null);
       busy = false;
       if (!res) { render(st); return; }
-      if (res.state === 'playing') { sound.gem(); render(res); return; }
+      if (!stage.isConnected) return res.state === 'playing' ? undefined : finish(res);
+      if (res.state === 'playing') { sound.gem(); render(res); fx.pop(t, { n: 18, speed: 300, color: '#22c55e', r: 80, colors: ['#a7f3d0', '#34d399', '#ffffff'] }); return; }
       if (res.state === 'cashed') { t.className = 'ttile safe'; t.textContent = '💎'; sound.gem(); await sleep(250); }
       finish(res);
     });

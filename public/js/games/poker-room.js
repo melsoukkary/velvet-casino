@@ -45,11 +45,11 @@ export default {
       if (!box || tableId) return;
       const list = liveState.pokerLobby || [];
       $('#pr-count', stage).textContent = `${list.reduce((a, t) => a + t.players, 0)} playing`;
-      box.innerHTML = list.map((t) => `<div class="pr-table-card ${t.priv ? 'priv' : ''}">
+      ui.swapList(box, list.map((t) => `<div class="pr-table-card ${t.priv ? 'priv' : ''}" data-key="${t.id}">
           <div class="pr-tc-top"><b>${t.priv ? '🔒 ' : ''}${esc(t.name)}</b><span class="pill ${t.players ? 'g' : ''}">${t.players}/${t.max}</span></div>
           <div class="muted" style="font-size:.82rem">Blinds ${fmt(t.sb)}/${fmt(t.bb)} · Buy-in ${fmt(t.minBuy)}–${fmt(t.maxBuy)} ${esc(cur)}</div>
           <div class="pr-tc-who">${t.who.map((w) => `<span title="${esc(w.username)}">${esc(w.avatar)}</span>`).join('') || '<span class="muted" style="font-size:.8rem">Empty: be the first!</span>'}</div>
-          <button class="btn btn-sm ${t.players < t.max ? 'btn-primary' : ''}" data-open="${esc(t.id)}">${t.players < t.max ? 'Open table' : 'Watch'}</button></div>`).join('') || '<p class="muted">Loading tables…</p>';
+          <button class="btn btn-sm ${t.players < t.max ? 'btn-primary' : ''}" data-open="${esc(t.id)}">${t.players < t.max ? 'Open table' : 'Watch'}</button></div>`).join('') || '<p class="muted">Loading tables…</p>');
     }
     stage.addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) openTable(b.dataset.open); });
 

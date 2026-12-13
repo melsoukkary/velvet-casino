@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'keno', name: 'Keno', icon: '🔢', tag: 'UP TO 980x',
@@ -65,7 +66,8 @@ export default {
       for (const n of res.drawn) {
         const c = cells[n - 1];
         c.classList.add('drawn');
-        if (picks.has(n)) { c.classList.add('hit'); hits++; sound.gem(); } else sound.tick();
+        if (!stage.isConnected) break; // left the game mid-draw
+        if (picks.has(n)) { c.classList.add('hit'); hits++; sound.gem(); fx.pop(c, { n: 16, speed: 280, color: '#f5c542', r: 60 }); } else sound.tick();
         $('#msg', stage).textContent = `${hits} hit${hits === 1 ? '' : 's'}`;
         await sleep(140);
       }

@@ -49,6 +49,7 @@ export default {
       // Players
       if (st.hands.length !== shown.hands.length) { handsEl.innerHTML = ''; shown.hands = st.hands.map(() => 0); }
       let delay = 0;
+      const finals = [];
       st.hands.forEach((h, hi) => {
         let wrap = handsEl.children[hi];
         if (!wrap) {
@@ -62,13 +63,16 @@ export default {
           delay += fresh ? 0 : 120;
         }
         shown.hands[hi] = h.cards.length;
-        const r = RESULT_TEXT[h.result];
-        wrap.querySelector('.res').innerHTML = `<span class="bj-total">${h.total}</span> ${r ? `<span class="${r[1]}">${r[0]}</span>` : ''}${st.hands.length > 1 ? ` <span class="muted">· ${h.bet}</span>` : ''}`;
+        // Win/lose is only written once the dealer's cards are out (see below), so it isn't given away early.
+        const label = (r) => `<span class="bj-total">${h.total}</span> ${r ? `<span class="bj-res ${r[1]}">${r[0]}</span>` : ''}${st.hands.length > 1 ? ` <span class="muted">· ${h.bet}</span>` : ''}`;
+        const resEl = wrap.querySelector('.res');
+        if (fresh) resEl.innerHTML = ''; else resEl.innerHTML = label(h.result === 'bust' ? RESULT_TEXT.bust : null);
+        finals.push(() => { resEl.innerHTML = label(RESULT_TEXT[h.result]); });
       });
       // Deal initial cards in alternating order for a nicer feel.
       if (fresh) {
         const pc = handsEl.querySelectorAll('.card');
-        pc.forEach((c, i) => (c.style.animationDelay = `${i * 260}ms`));
+        pc.forEach((c, i) => c.style.setProperty('--d', `${i * 260}ms`));
       }
       const startDealer = Math.max(prevDealer, hadHole ? 2 : 0);
       for (let i = startDealer; i < st.dealer.length; i++) {
@@ -81,6 +85,7 @@ export default {
       const dt = $('#dt', stage);
       dt.hidden = false;
       dt.textContent = st.dealerTotal;
+      finals.forEach((f) => f());
     }
 
     async function act(action, body) {

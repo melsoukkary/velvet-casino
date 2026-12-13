@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 import { live, liveState } from '../live.js';
 import { attachEmotes } from '../emotes.js';
 import { phaseTimer, flyChip } from '../table-ui.js';
@@ -33,6 +34,7 @@ export default {
     let alive = true;
     let lastRound = 0;
     let lastPhase = '';
+    let sawRace = -1;
     const offs = [];
 
     const bet = ui.betControl('horses', ctx);
@@ -95,7 +97,7 @@ export default {
       if (!s) return;
       if (s.round !== lastRound || !lanes.length) { lastRound = s.round; buildTrack(s); }
       if (s.phase !== lastPhase) {
-        if (s.phase === 'racing') sound.whoosh();
+        if (s.phase === 'racing') { sound.whoosh(); sawRace = s.round; }
         lastPhase = s.phase;
       }
       drawBoard();
@@ -114,6 +116,7 @@ export default {
           const pl = s.order.indexOf(i + 1) + 1;
           const tag = lane.querySelector('.hr-place');
           tag.hidden = false; tag.textContent = ORD(pl);
+          if (pl === 1 && !lane.classList.contains('won') && sawRace === s.round) fx.pop(lane.querySelector('.hr-horse'), { n: 34, speed: 420, color: '#f5c542', r: 100 });
           lane.classList.toggle('won', pl === 1);
         });
       }

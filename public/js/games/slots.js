@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
-import { $, $$, html, sleep } from '../ui.js';
+import { $, $$, html } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const SYM = { cherry: '🍒', lemon: '🍋', orange: '🍊', grape: '🍇', bell: '🔔', diamond: '💎', seven: '7️⃣' };
 const KEYS = Object.keys(SYM);
@@ -35,20 +36,25 @@ export default {
     async function spinReel(reel, result, duration) {
       const strip = $('.strip', reel);
       const symH = reel.clientHeight / 3;
-      const n = 22 + Math.floor(duration / 100);
-      const syms = [];
-      // Keep the currently visible 3 symbols at the top so the spin starts seamlessly.
-      const current = [...strip.children].slice(-3).map((c) => c.textContent);
-      for (let i = 0; i < n; i++) syms.push(SYM[rand()]);
-      syms.push(SYM[rand()], SYM[result], SYM[rand()]);
-      strip.style.transition = 'none';
-      strip.innerHTML = [...current, ...syms].map((s) => `<div class="sym">${s}</div>`).join('');
-      strip.style.transform = 'translateY(0)';
-      void strip.offsetHeight;
-      strip.style.transition = `transform ${duration}ms cubic-bezier(.15,.75,.25,1.02)`;
-      strip.style.transform = `translateY(${-(strip.children.length - 3) * symH}px)`;
-      await sleep(duration);
-      sound.reelStop();
+      const n = 16 + Math.floor(duration / 70);
+      const draw = (list) => { strip.innerHTML = list.map((s) => `<div class="sym">${s}</div>`).join(''); };
+      // The three visible symbols sit at the bottom of the new strip, so the spin starts seamlessly.
+      const current = [...strip.children].map((c) => c.textContent);
+      const final = [SYM[rand()], SYM[result], SYM[rand()]];
+      draw([...final, ...Array.from({ length: n }, () => SYM[rand()]), ...current]);
+      const from = -(n + 3) * symH;
+      reel.classList.remove('land');
+      reel.classList.add('spinning');
+      await fx.tween(duration, (e, k) => {
+        strip.style.transform = `translateY(${from * (1 - e)}px)`;
+        if (k > 0.72) reel.classList.remove('spinning');
+      }, (k) => (k < 0.12 ? k * k * 4 : 0.0576 + (1 - 0.0576) * (1 - Math.pow(1 - (k - 0.12) / 0.88, 2.4))));
+      // Keep only what's visible: resizing the window can't push the reels out of line any more.
+      draw(final);
+      strip.style.transform = '';
+      reel.classList.remove('spinning', 'tease');
+      fx.replay(reel, 'land', 350);
+      if (reel.isConnected) sound.reelStop();
     }
 
     async function spin() {
@@ -60,13 +66,29 @@ export default {
       const res = await ctx.play('slots', 'spin', { bet: bet.get() }).catch(() => null);
       if (!res) { busy = false; auto = false; syncAuto(); $('#spin', controls).disabled = false; return; }
       sound.spin();
-      const ticker = setInterval(sound.tick, 90);
-      await Promise.all(reels.map((r, i) => spinReel(r, res.reels[i], 1100 + i * 450)));
-      clearInterval(ticker);
+      const machine = $('.slot-machine', stage);
+      machine.classList.add('lit');
+      const stop = fx.ticker(sound.tick, 90, stage);
+      // Two of a kind on the first reels: the last one takes its time.
+      const tease = res.reels[0] === res.reels[1];
+      const first = [spinReel(reels[0], res.reels[0], 1000), spinReel(reels[1], res.reels[1], 1400)];
+      const third = spinReel(reels[2], res.reels[2], tease ? 3000 : 1800);
+      await Promise.all(first);
+      if (tease && !fx.reduced()) reels[2].classList.add('tease');
+      await third;
+      stop();
+      machine.classList.remove('lit');
       if (res.line) {
         $('#reels', stage).classList.add('won');
         const row = controls.querySelector(`tr[data-k="${res.line}"]`);
         if (row) row.classList.add('hl');
+        const pair = res.line.startsWith('2');
+        reels.forEach((r, i) => {
+          if (pair && res.reels[i] !== 'cherry') return;
+          const s = r.querySelectorAll('.sym')[1];
+          s.classList.add('hit');
+          fx.pop(s, { n: 22, speed: 420, color: '#f5c542' });
+        });
       }
       ui.pill($('#hist', stage), res.reels.map((r) => SYM[r]).join(''), res.payout > res.bet ? 'g' : res.payout ? 'y' : 'r', 8);
       ui.showBanner(banner, res, ctx.cur, res.line ? res.line.replace(/(\w+)$/, (m) => SYM[m]) : '');

@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, html, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'dice', name: 'Dice', icon: '🎲', tag: 'INSTANT',
@@ -10,6 +11,7 @@ export default {
     let mode = localStorage.getItem('vc_dice_mode') || 'over';
     let target = Number(localStorage.getItem('vc_dice_target')) || 50;
     let busy = false;
+    let lastRoll = 50;
 
     const bet = ui.betControl('dice', ctx);
     controls.append(bet.el);
@@ -59,20 +61,23 @@ export default {
       const res = await ctx.play('dice', 'roll', { bet: bet.get(), target, mode }).catch(() => null);
       if (!res) { busy = false; $('#roll', controls).disabled = false; return; }
       sound.spin();
-      // Spin the number for a moment before revealing.
-      const out = $('#res', stage);
+      // The marker swings across the track and settles on the result; the number follows it.
+      const out = $('#res', stage), marker = $('#marker', stage), mval = $('#mval', stage);
       out.style.color = '';
-      const t0 = performance.now();
-      await new Promise((done) => {
-        const step = (t) => {
-          if (t - t0 < 500) { out.textContent = (Math.random() * 100).toFixed(2); requestAnimationFrame(step); } else done();
-        };
-        requestAnimationFrame(step);
-      });
-      out.textContent = res.roll.toFixed(2);
+      const from = lastRoll, swing = (from < 50 ? 1 : -1) * 42;
+      marker.classList.add('rolling');
+      await fx.tween(800, (e, k) => {
+        const v = k >= 1 ? res.roll : Math.max(0, Math.min(100, from + (res.roll - from) * e + Math.sin(k * Math.PI * 3) * swing * Math.pow(1 - k, 1.5)));
+        out.textContent = v.toFixed(2);
+        mval.textContent = v.toFixed(2);
+        marker.style.left = v + '%';
+      }, fx.ease.inOut);
+      lastRoll = res.roll;
+      marker.classList.remove('rolling');
       out.style.color = res.win ? 'var(--green)' : 'var(--red)';
-      $('#marker', stage).style.left = res.roll + '%';
-      $('#mval', stage).textContent = res.roll.toFixed(2);
+      fx.replay(out, 'slam', 500);
+      if (res.win) fx.pop(mval, { n: 22, speed: 340, color: '#22c55e', r: 70, colors: ['#86efac', '#22c55e', '#ffffff'] });
+      else fx.ring(fx.centerOf(mval).x, fx.centerOf(mval).y, { color: '#ef4444', r: 50, w: 4 });
       ui.pill($('#hist', stage), res.roll.toFixed(2), res.win ? 'g' : 'r');
       ui.showBanner(banner, res, ctx.cur);
       ctx.settle(res);

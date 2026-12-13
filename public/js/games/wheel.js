@@ -1,8 +1,9 @@
 import * as ui from '../ui.js';
-import { $, $$, html, sleep } from '../ui.js';
+import { $, $$, html } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
-const colorFor = (m) => (m === 0 ? '#2a1a4a' : m < 1.5 ? '#6d28d9' : m < 2 ? '#8b5cf6' : m < 3 ? '#16a34a' : m < 5 ? '#ea580c' : '#f5c542');
+const colorFor = (m) => (m === 0 ? '#3d1827' : m < 1.5 ? '#7d1730' : m < 2 ? '#c2334f' : m < 3 ? '#16a34a' : m < 5 ? '#ea580c' : '#f5c542');
 
 export default {
   id: 'wheel', name: 'Lucky Wheel', icon: '🌀', tag: 'UP TO 29.4x',
@@ -36,10 +37,10 @@ export default {
         const a0 = -Math.PI / 2 + i * a - a / 2;
         g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a0, a0 + a); g.closePath();
         g.fillStyle = colorFor(m); g.fill();
-        g.strokeStyle = '#0d0716'; g.lineWidth = 3; g.stroke();
+        g.strokeStyle = '#14070d'; g.lineWidth = 3; g.stroke();
         if (m > 0) { g.save(); g.rotate(i * a); g.fillStyle = m >= 5 ? '#2b1a00' : '#fff'; g.font = 'bold 22px system-ui'; g.textAlign = 'center'; g.fillText(m + 'x', 0, -R + 40); g.restore(); }
       });
-      g.beginPath(); g.arc(0, 0, R * 0.64, 0, Math.PI * 2); g.fillStyle = '#170c2a'; g.fill();
+      g.beginPath(); g.arc(0, 0, R * 0.64, 0, Math.PI * 2); g.fillStyle = '#1a080e'; g.fill();
       const counts = {};
       segs.forEach((m) => (counts[m] = (counts[m] || 0) + 1));
       $('#legend', controls).innerHTML = Object.keys(counts).map(Number).sort((x, y) => y - x)
@@ -61,13 +62,15 @@ export default {
       if (res) {
         sound.spin();
         const n = TABLES[risk].length;
-        rot = rot - (rot % 360) + 360 * 5 + (360 - res.segment * (360 / n)) + (Math.random() - 0.5) * (300 / n);
-        canvas.style.transition = 'transform 3.6s cubic-bezier(.12,.7,.2,1)';
-        canvas.style.transform = `rotate(${rot}deg)`;
-        const ticker = setInterval(sound.tick, 110);
-        await sleep(3700);
-        clearInterval(ticker);
+        const from = rot % 360;
+        rot = 360 * 6 + (360 - res.segment * (360 / n)) + (Math.random() - 0.5) * (280 / n);
+        const pointer = $('.pointer', stage);
+        $('#center', stage).textContent = '…';
+        $('#center', stage).style.color = '';
+        await fx.spin(canvas, from, rot, 4200, { seg: 360 / n, onTick: () => { sound.tick(); fx.replay(pointer, 'flap', 90); } });
         const c = $('#center', stage);
+        fx.replay(c, 'slam', 500);
+        if (res.multiplier > 1) fx.pop(c, { n: 34, speed: 480, color: colorFor(res.multiplier), r: 210, colors: [colorFor(res.multiplier), '#ffffff', '#f5c542'] });
         c.textContent = res.multiplier + 'x';
         c.style.color = res.multiplier > 0 ? colorFor(res.multiplier) : 'var(--muted)';
         ui.pill($('#hist', stage), res.multiplier + 'x', res.multiplier >= 1 ? 'g' : 'r', 14);

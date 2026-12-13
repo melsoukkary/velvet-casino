@@ -2,6 +2,7 @@ import * as ui from '../ui.js';
 import { $, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import { live, liveState } from '../live.js';
+import * as fx from '../fx.js';
 import { makeGraph } from '../crash-graph.js';
 import { attachEmotes } from '../emotes.js';
 
@@ -38,11 +39,11 @@ export default {
       const c = S();
       const bets = (c && c.bets) || [];
       const total = bets.reduce((a, b) => a + b.bet, 0);
-      $('#players', stage).innerHTML = `<div class="players-head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} this round</b><span class="muted">${fmt(total)} ${esc(ctx.cur)} wagered</span></div>
-        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}">
+      ui.swapList($('#players', stage), `<div class="players-head" data-key="head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} this round</b><span class="muted">${fmt(total)} ${esc(ctx.cur)} wagered</span></div>
+        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}" data-key="${esc(b.username)}">
           <span>${ui.who(b, { level: true })}</span><span>${fmt(b.bet)}</span>
           <span class="${b.cashedAt ? 'win' : c.phase === 'ended' ? 'loss' : 'muted'}">${b.cashedAt ? `${b.cashedAt.toFixed(2)}x · +${fmt(b.payout - b.bet)}` : c.phase === 'ended' ? 'busted' : '—'}</span></div>`).join('')
-        : '<div class="muted" style="padding:8px 0">No bets yet. Be the first!</div>'}`;
+        : '<div class="muted" style="padding:8px 0">No bets yet. Be the first!</div>'}`);
     }
     function renderHistory() {
       const h = (S() && S().history) || [];
@@ -78,19 +79,20 @@ export default {
           const left = Math.max(0, (c.remaining - (performance.now() - c.receivedAt)) / 1000);
           multEl.className = 'crash-mult';
           multEl.innerHTML = `<span style="font-size:.5em">Launching in</span>${left.toFixed(1)}s<small>Round #${c.round}</small>`;
-          graph.draw(0, 1, '#f5c542');
+          graph.draw('idle');
         } else if (c.phase === 'running') {
           const elapsed = performance.now() - c.receivedAt + (c.elapsed || 0);
-          const m = Math.floor(Math.exp(K * elapsed) * 100) / 100;
+          const exact = Math.exp(K * elapsed);
+          const m = Math.floor(exact * 100) / 100;
           const mine = myBet();
-          multEl.className = 'crash-mult';
+          multEl.className = 'crash-mult' + (m >= 10 ? ' hot3' : m >= 5 ? ' hot2' : m >= 2 ? ' hot1' : '');
           multEl.innerHTML = `${m.toFixed(2)}x<small>${mine && !mine.cashedAt ? `Your payout ${fmt(mine.bet * m)} ${esc(ctx.cur)}` : 'In flight'}</small>`;
           if (mine && !mine.cashedAt) go.textContent = `CASH OUT ${fmt(mine.bet * m)}`;
-          graph.draw(elapsed, m, '#f5c542');
+          graph.draw('run', exact);
         } else if (c.phase === 'ended' && c.crashPoint) {
           multEl.className = 'crash-mult crashed';
           multEl.innerHTML = `${c.crashPoint.toFixed(2)}x<small>CRASHED</small>`;
-          graph.draw(Math.log(c.crashPoint) / K || 1, c.crashPoint, '#ef4444', '💥');
+          graph.draw('crash', c.crashPoint);
         }
       }
       requestAnimationFrame(frame);
@@ -127,8 +129,8 @@ export default {
     const offs = [
       live.on('crash', (msg) => {
         if (msg.ev === 'start') sound.spin();
-        if (msg.ev === 'crashed') { if (myBet()) sound.boom(); }
-        if (msg.ev === 'cashout' && msg.username === me) sound.cashout();
+        if (msg.ev === 'crashed') { if (myBet()) sound.boom(); fx.replay(stage, 'shake', 500); }
+        if (msg.ev === 'cashout' && msg.username === me) { sound.cashout(); fx.pop(multEl, { n: 40, speed: 560, color: '#22c55e', r: 190 }); }
         renderAll();
       }),
       live.on('hello', renderAll),

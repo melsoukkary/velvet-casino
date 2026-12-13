@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#111827'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626']];
 
@@ -70,7 +71,7 @@ export default {
       if (res.banker[2]) { await sleep(450); bc.append(ui.cardEl(res.banker[2])); sound.card(); await sleep(380); $('#bt', stage).textContent = res.bankerTotal; }
       $('#pt', stage).textContent = res.playerTotal;
       $('#bt', stage).textContent = res.bankerTotal;
-      if (res.winner !== 'tie') $('#side-' + res.winner, stage).classList.add('winner');
+      if (res.winner !== 'tie') { $('#side-' + res.winner, stage).classList.add('winner'); fx.pop($('#side-' + res.winner + ' .bac-total', stage), { n: 26, speed: 380, color: '#f5c542', r: 110 }); }
       else $$('.bac-side', stage).forEach((s) => s.classList.add('winner'));
       ui.pill($('#hist', stage), res.winner[0].toUpperCase(), res.winner === 'player' ? 'g' : res.winner === 'banker' ? 'r' : 'y', 20);
       ui.showBanner(banner, res, ctx.cur, `${res.winner.toUpperCase()} wins ${res.playerTotal}–${res.bankerTotal}`);

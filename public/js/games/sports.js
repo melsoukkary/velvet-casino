@@ -140,7 +140,7 @@ export default {
     }
     function gameCard(g, lg) {
       const status = g.state === 'in' ? `<span class="sb-live">● LIVE</span> ${esc(g.detail || '')}` : g.state === 'post' ? esc(g.detail || 'Final') : g.open ? `${dayLabel(g.start)} · ${timeLabel(g.start)}` : `${esc(g.detail || 'Starting')}`;
-      return `<div class="sb-game ${g.state}">
+      return `<div class="sb-game ${g.state}" data-key="${esc(String(g.id))}">
         <div class="sb-status">${status}</div>
         <div class="sb-teams">${teamRow(g, 'away')}${teamRow(g, 'home')}</div>
         <div class="sb-odds">${oddsBtn(g, 'away', g.away.abbr || 'Away')}${lg.draw ? oddsBtn(g, 'draw', 'Draw') : ''}${oddsBtn(g, 'home', g.home.abbr || 'Home')}</div>
@@ -159,7 +159,7 @@ export default {
       $('#sb-leagues', stage).innerHTML = lgs.map((l) => `<button class="sb-lg ${l.id === league ? 'on' : ''}" data-lg="${l.id}">${l.icon} ${esc(l.name)} <small>${l.games.length}</small></button>`).join('');
       const lg = lgs.find((l) => l.id === league);
       const groups = [['Live now', lg.games.filter((g) => g.state === 'in')], ['Upcoming', lg.games.filter((g) => g.state === 'pre')], ['Finished', lg.games.filter((g) => g.state === 'post')]];
-      $('#sb-body', stage).innerHTML = groups.filter(([, gs]) => gs.length).map(([name, gs]) => `<h3 class="sb-h">${name}</h3><div class="sb-grid">${gs.map((g) => gameCard(g, lg)).join('')}</div>`).join('');
+      ui.swapList($('#sb-body', stage), groups.filter(([, gs]) => gs.length).map(([name, gs]) => `<h3 class="sb-h">${name}</h3><div class="sb-grid">${gs.map((g) => gameCard(g, lg)).join('')}</div>`).join(''));
       $('#sb-upd', stage).textContent = data.updatedAt ? `Updated ${ui.timeAgo(data.updatedAt)} · times shown in your time zone` : '';
     }
 

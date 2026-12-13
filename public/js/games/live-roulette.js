@@ -37,6 +37,7 @@ export default {
     const mine = () => (S() && S().bets ? S().bets.find((b) => b.username === me) : null);
     const pendingTotal = () => [...pending.values()].reduce((a, b) => a + b, 0);
 
+    let shown = new Map();
     function renderChips() {
       board.querySelectorAll('.chip-on').forEach((c) => c.remove());
       const sums = new Map();
@@ -45,8 +46,10 @@ export default {
       for (const [k, a] of pending) sums.set(k, (sums.get(k) || 0) + a);
       for (const [k, a] of sums) {
         const cell = board.querySelector(`[data-k="${k}"]`);
-        if (cell) cell.append(html(`<span class="chip-on ${pending.has(k) ? 'pending' : ''}">${chipLabel(a)}</span>`));
+        // Chips that were already there don't pop in again.
+        if (cell) cell.append(html(`<span class="chip-on ${pending.has(k) ? 'pending' : ''} ${shown.get(k) === a ? 'still' : ''}">${chipLabel(a)}</span>`));
       }
+      shown = sums;
       $('#pend', controls).textContent = fmt(pendingTotal()) + ' ' + ctx.cur;
       $('#placed', controls).textContent = fmt(m ? m.total : 0) + ' ' + ctx.cur;
       $('#confirm', controls).disabled = busy || !pending.size || !S() || S().phase !== 'betting';
@@ -54,10 +57,10 @@ export default {
     function renderPlayers() {
       const r = S();
       const bets = (r && r.bets) || [];
-      $('#players', stage).innerHTML = `<div class="players-head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} at the table</b><span class="muted">${fmt(bets.reduce((a, b) => a + b.total, 0))} ${esc(ctx.cur)} on the table</span></div>
-        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}"><span>${ui.who(b, { level: true })}</span><span>${fmt(b.total)}</span>
+      ui.swapList($('#players', stage), `<div class="players-head"><b>${bets.length} player${bets.length === 1 ? '' : 's'} at the table</b><span class="muted">${fmt(bets.reduce((a, b) => a + b.total, 0))} ${esc(ctx.cur)} on the table</span></div>
+        ${bets.length ? bets.map((b) => `<div class="player-row ${b.username === me ? 'me' : ''}" data-key="${esc(b.username)}"><span>${ui.who(b, { level: true })}</span><span>${fmt(b.total)}</span>
           <span class="${b.payout === null ? 'muted' : b.payout > b.total ? 'win' : b.payout > 0 ? '' : 'loss'}">${b.payout === null ? '—' : b.payout ? '+' + fmt(b.payout) : 'lost'}</span></div>`).join('')
-        : '<div class="muted" style="padding:8px 0">No bets yet this round.</div>'}`;
+        : '<div class="muted" style="padding:8px 0">No bets yet this round.</div>'}`);
     }
     function renderHistory() {
       const h = (S() && S().history) || [];

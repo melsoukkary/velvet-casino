@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'poker', name: 'Poker', icon: '♠️', tag: 'JACKS OR BETTER',
@@ -37,7 +38,9 @@ export default {
     }
     function renderHolds() {
       slots.forEach((s, i) => {
-        s.querySelector('.card').classList.toggle('held', holds[i]);
+        const c = s.querySelector('.card');
+        if (holds[i]) c.classList.add('dealt'); // so letting go doesn't deal it again
+        c.classList.toggle('held', holds[i]);
         s.querySelector('.hold-tag').textContent = holds[i] ? 'HELD' : '';
       });
     }
@@ -72,12 +75,13 @@ export default {
         if (res) {
           let d = 0;
           res.hand.forEach((c, i) => { if (!holds[i]) { setCard(i, c, d); setTimeout(sound.card, d); d += 140; } });
-          await sleep(d + 350);
+          await sleep(d + 480);
           phase = 'idle';
           holds = [false, false, false, false, false];
           slots.forEach((s) => { s.querySelector('.card').classList.remove('held'); s.querySelector('.hold-tag').textContent = ''; });
           $('#hand', stage).textContent = res.handName || 'No win';
           highlight(res.handName);
+          if (res.payout) slots.forEach((s, i) => setTimeout(() => fx.replay(s, 'cheer', 600), i * 70));
           ui.showBanner(banner, res, ctx.cur, res.handName || '');
           ctx.settle(res);
           go.textContent = 'DEAL';

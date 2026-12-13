@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'mines', name: 'Mines', icon: '💣', tag: 'STRATEGY',
@@ -61,9 +62,12 @@ export default {
       setPlaying(true);
       updateGo(res.mult);
     }
-    async function revealAll(res, hit) {
+    // The rest of the board flips open in a wave from the last tile.
+    function revealAll(res, hit) {
+      const at = hit ?? res.revealed[res.revealed.length - 1] ?? 12;
       tiles.forEach((t, i) => {
         t.disabled = true;
+        t.style.setProperty('--d', Math.round(120 + Math.hypot((i % 5) - (at % 5), Math.floor(i / 5) - Math.floor(at / 5)) * 70) + 'ms');
         if (i === hit) { t.className = 'tile bomb'; t.textContent = '💥'; }
         else if (res.mines.includes(i)) { if (!t.classList.contains('bomb')) { t.className = 'tile bomb ghost'; t.textContent = '💣'; } }
         else if (!res.revealed.includes(i)) { t.className = 'tile gem ghost'; t.textContent = '💎'; }
@@ -93,7 +97,7 @@ export default {
       setPlaying(false);
       revealAll(res, hit);
       if (res.state === 'cashed') { sound.cashout(); ui.showBanner(banner, res, ctx.cur, `${res.revealed.length} gems`); }
-      else { sound.boom(); ui.showBanner(banner, res, ctx.cur, 'Boom!'); }
+      else { sound.boom(); fx.explode(tiles[hit]); fx.replay(stage, 'shake', 500); ui.showBanner(banner, res, ctx.cur, 'Boom!'); }
       ctx.settle(res, { effects: res.state === 'cashed' });
       setInfo({ mult: res.mult, revealed: res.revealed });
     }
@@ -110,6 +114,7 @@ export default {
       tiles[i].classList.add('gem');
       tiles[i].textContent = '💎';
       sound.gem();
+      fx.pop(tiles[i], { n: 18, speed: 300, color: '#22c55e', colors: ['#a7f3d0', '#34d399', '#67e8f9', '#ffffff'] });
       if (res.state === 'cashed') { await sleep(250); endRound(res); return; }
       setInfo(res);
       updateGo(res.mult);

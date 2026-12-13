@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, html, fmt } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'limbo', name: 'Limbo', icon: '🎯', tag: 'INSTANT',
@@ -47,17 +48,18 @@ export default {
       const num = $('#num', stage);
       num.className = 'limbo-num';
       // Count up from 1.00 to the result (log scale so big numbers still finish quickly).
-      const dur = 700, t0 = performance.now(), end = Math.log(res.result);
-      await new Promise((done) => {
-        const step = (now) => {
-          const k = Math.min(1, (now - t0) / dur);
-          num.textContent = Math.exp(end * (1 - Math.pow(1 - k, 3))).toFixed(2) + 'x';
-          if (k < 1) requestAnimationFrame(step); else done();
-        };
-        requestAnimationFrame(step);
+      const end = Math.log(res.result);
+      let passed = false;
+      await fx.tween(850, (e) => {
+        const v = e >= 1 ? res.result : Math.exp(end * e);
+        num.textContent = v.toFixed(2) + 'x';
+        num.style.transform = `scale(${1 + Math.min(0.25, Math.log(v) * 0.06)})`;
+        // Light up the moment the target is beaten.
+        if (!passed && v >= t) { passed = true; num.classList.add('win'); if (num.isConnected) { sound.gem(); fx.pop(num, { n: 36, speed: 520, color: '#22c55e', r: 180, colors: ['#86efac', '#22c55e', '#f5c542', '#ffffff'] }); } }
       });
-      num.textContent = res.result.toFixed(2) + 'x';
-      num.classList.add(res.win ? 'win' : 'loss');
+      num.style.transform = '';
+      num.classList.toggle('win', res.win);
+      num.classList.toggle('loss', !res.win);
       ui.pill($('#hist', stage), res.result.toFixed(2) + 'x', res.win ? 'g' : 'r', 14);
       ui.showBanner(banner, res, ctx.cur, `Target ${t.toFixed(2)}x`);
       ctx.settle(res);

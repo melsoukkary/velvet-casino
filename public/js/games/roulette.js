@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
-import { $, html, sleep } from '../ui.js';
+import { $, html } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 import { boardHtml, wheelHtml, makeWheel, chipSelector, chipTracker } from '../roulette-ui.js';
 
 export default {
@@ -54,13 +55,10 @@ export default {
       if (!res) { busy = false; $('#spin', controls).disabled = false; return; }
       lastBets = t.snapshot();
       sound.spin();
-      wheel.spinTo(res.number);
-      const ticker = setInterval(sound.tick, 120);
-      await sleep(4600);
-      clearInterval(ticker);
+      await wheel.spinTo(res.number);
       wheel.show(res.number);
       const hit = board.querySelector(`[data-k="straight:${res.number}"]`);
-      hit && hit.classList.add('hit');
+      if (hit) { hit.classList.add('hit'); fx.pop(hit, { n: 18, speed: 260, color: '#f5c542', r: 60 }); }
       ui.pill($('#hist', stage), res.number, res.color === 'red' ? 'r' : res.color === 'green' ? 'g' : '', 14);
       ui.showBanner(banner, res, ctx.cur, `${res.number} ${res.color.toUpperCase()}`);
       ctx.settle(res);

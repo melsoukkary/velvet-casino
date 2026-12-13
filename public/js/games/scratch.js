@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, html, esc } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 export default {
   id: 'scratch', name: 'Scratch Cards', icon: '🎟️', tag: 'UP TO 100x',
@@ -32,7 +33,8 @@ export default {
     const hint = $('#hint', stage);
 
     function coat() {
-      const r = canvas.getBoundingClientRect();
+      // Layout size, not getBoundingClientRect: the card is still scaled and tilted by its deal animation here.
+      const r = { width: canvas.offsetWidth, height: canvas.offsetHeight };
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(r.width * dpr);
       canvas.height = Math.round(r.height * dpr);
@@ -46,7 +48,11 @@ export default {
       g.font = '800 15px system-ui';
       g.textAlign = 'center';
       for (let y = 30; y < r.height; y += 46) for (let x = (y / 46) % 2 ? 40 : 80; x < r.width; x += 120) g.fillText('SCRATCH ✦', x, y);
+      // Cover the new card instantly. Fading the coating in would show the prizes for a moment.
+      canvas.style.transition = 'none';
       canvas.style.opacity = 1;
+      void canvas.offsetWidth;
+      canvas.style.transition = '';
       canvas.style.pointerEvents = 'auto';
     }
 
@@ -59,6 +65,8 @@ export default {
       g.lineTo(x, y);
       g.stroke();
       last = { x, y };
+      const r = canvas.getBoundingClientRect();
+      fx.burst(r.left + x, r.top + y, { n: 3, kind: 'dot', colors: ['#d1d5db', '#9ca3af', '#e5e7eb'], speed: 150, size: 2.6, gravity: 900, life: 0.5 });
       if (++strokes % 6 === 0) { sound.scratch(); checkCleared(); }
     }
     function checkCleared() {
@@ -70,7 +78,9 @@ export default {
     const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     canvas.addEventListener('pointerdown', (e) => { if (revealed) return; drawing = true; last = null; canvas.setPointerCapture(e.pointerId); const p = pos(e); scratchAt(p.x, p.y); });
     canvas.addEventListener('pointermove', (e) => { if (!drawing || revealed) return; const p = pos(e); scratchAt(p.x, p.y); });
-    canvas.addEventListener('pointerup', () => { drawing = false; last = null; if (!revealed) checkCleared(); });
+    const lift = () => { if (!drawing) return; drawing = false; last = null; if (!revealed) checkCleared(); };
+    canvas.addEventListener('pointerup', lift);
+    canvas.addEventListener('pointercancel', lift);
 
     function reveal() {
       if (revealed || !res) return;
@@ -81,7 +91,7 @@ export default {
       buy.disabled = false;
       const cells = [...grid.children];
       if (res.prize) {
-        cells.forEach((c, i) => { if (res.cells[i] === res.prize.sym) { c.classList.add('match'); c.style.animationDelay = `${i * 60}ms`; } else c.classList.add('dim'); });
+        cells.forEach((c, i) => { if (res.cells[i] === res.prize.sym) { c.classList.add('match'); c.style.animationDelay = `${i * 60}ms`; setTimeout(() => fx.pop(c, { n: 18, speed: 320, color: '#f5c542' }), i * 60 + 200); } else c.classList.add('dim'); });
         const row = controls.querySelector(`tr[data-s="${CSS.escape(res.prize.sym)}"]`);
         row && row.classList.add('hl');
         setTimeout(() => row && row.classList.remove('hl'), 2500);
@@ -111,7 +121,11 @@ export default {
     all.addEventListener('click', () => { sound.flip(); reveal(); });
 
     requestAnimationFrame(coat);
-    const onResize = () => { if (!revealed) return; coat(); canvas.style.opacity = res ? 0 : 1; };
+    const onResize = () => {
+      if (canvas.offsetWidth && Math.abs(canvas.offsetWidth * (window.devicePixelRatio || 1) - canvas.width) < 2) return;
+      coat(); // an unfinished card gets a fresh coating that fits the new size
+      if (revealed && res) { canvas.style.opacity = 0; canvas.style.pointerEvents = 'none'; }
+    };
     window.addEventListener('resize', onResize);
     // Leaving mid-card: the result is already decided server-side, so settle it now.
     return () => { window.removeEventListener('resize', onResize); if (!revealed && res) { revealed = true; ctx.settle(res, { effects: false }); } };

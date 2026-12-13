@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const RANK = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
 
@@ -65,13 +66,14 @@ export default {
       lastBets = { ...bets };
       localStorage.setItem('vc_dt_last', JSON.stringify(lastBets));
       backs();
-      await sleep(250);
+      await sleep(480);
       sound.card();
       $('#cd', stage).innerHTML = ''; $('#cd', stage).append(ui.cardEl(res.dragon, { flip: true }));
       await sleep(550);
       sound.card();
       $('#ct', stage).innerHTML = ''; $('#ct', stage).append(ui.cardEl(res.tiger, { flip: true }));
-      await sleep(500);
+      await sleep(650);
+      if (res.winner !== 'tie') fx.pop($(res.winner === 'dragon' ? '#cd' : '#ct', stage), { n: 30, speed: 420, color: '#f5c542', colors: res.winner === 'dragon' ? fx.FIRE : fx.GOLD });
       if (res.winner === 'tie') { $('#sd', stage).classList.add('winner'); $('#st', stage).classList.add('winner'); }
       else { $(res.winner === 'dragon' ? '#sd' : '#st', stage).classList.add('winner'); $(res.winner === 'dragon' ? '#st' : '#sd', stage).classList.add('loser'); }
       ui.pill($('#hist', stage), res.winner === 'dragon' ? '🐲' : res.winner === 'tiger' ? '🐯' : '🤝', res.winner === 'dragon' ? 'r' : res.winner === 'tiger' ? 'y' : 'g', 16);

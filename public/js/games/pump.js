@@ -1,6 +1,7 @@
 import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
+import * as fx from '../fx.js';
 
 const COLORS = { low: '#22c55e', medium: '#3b82f6', high: '#a855f7', extreme: '#ef4444' };
 
@@ -49,7 +50,7 @@ export default {
     function setRisk() {
       $$('#risk button', controls).forEach((b) => b.classList.toggle('on', b.dataset.r === risk));
       balloon.classList.remove('popped');
-      $('#bw', stage).classList.remove('gone', 'float');
+      $('#bw', stage).classList.remove('float', 'fresh');
       size(0);
       $('#bm', stage).textContent = '1.00x';
       $('#chance', controls).textContent = Math.round((RISK[risk] / 25) * 1000) / 10 + '%';
@@ -88,6 +89,7 @@ export default {
         shards.append(s);
       }
       setTimeout(() => (shards.innerHTML = ''), 900);
+      fx.pop(balloon, { n: 50, kind: 'shard', speed: 760, size: 8, gravity: 900, life: 1.1, colors: [COLORS[risk], '#ffffff'], color: COLORS[risk], r: 220 });
     }
 
     $('#risk', controls).addEventListener('click', (e) => {
@@ -120,8 +122,7 @@ export default {
         balloon.classList.add('popped');
         burst();
         sound.pop();
-        stage.classList.add('shake');
-        setTimeout(() => stage.classList.remove('shake'), 500);
+        fx.replay(stage, 'shake', 500);
         return finish(res);
       }
       balloon.classList.remove('grow'); void balloon.offsetWidth; balloon.classList.add('grow');
@@ -142,7 +143,15 @@ export default {
       render(null);
       $('#cur', controls).textContent = res.state === 'cashed' ? res.mult.toFixed(2) + 'x' : '0.00x';
       $('#next', controls).textContent = '–';
-      if (res.state === 'cashed') { sound.cashout(); $('#bw', stage).classList.add('float'); }
+      if (res.state === 'cashed') { sound.cashout(); $('#bw', stage).classList.add('float');
+        // Once it has drifted away, a fresh small balloon pops up (instead of the old one falling back down).
+        setTimeout(() => {
+          if (st && st.state === 'playing') return;
+          const bw = $('#bw', stage);
+          bw.classList.add('instant'); setRisk(); void bw.offsetWidth; bw.classList.remove('instant');
+          fx.replay(bw, 'fresh', 400);
+        }, 1700);
+      }
       ui.showBanner(banner, res, ctx.cur, res.state === 'popped' ? `Popped on pump ${res.pumps}` : `${res.pumps} pumps`);
       ctx.settle(res, { effects: res.state !== 'popped' });
     }
