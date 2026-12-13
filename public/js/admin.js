@@ -17,7 +17,7 @@ export async function renderAdmin(root, { state }) {
   let filter = 'all';
   let q = '';
   const el = html(`<div>
-    <div class="section-title" style="margin-top:0"><h1>🛡️ Admin panel</h1><span class="muted" id="adm-totals"></span></div>
+    <div class="section-title" style="margin-top:0"><h1>Admin panel</h1><span class="muted" id="adm-totals"></span></div>
     <div class="panel adm-bar">
       <input class="input" id="adm-q" placeholder="Search username…" maxlength="16" autocomplete="off">
       <div class="seg" id="adm-f"><button data-f="all" class="on">All</button><button data-f="online">🟢 Online</button><button data-f="banned">⛔ Banned</button></div>

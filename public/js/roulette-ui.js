@@ -1,5 +1,7 @@
 // Shared roulette wheel + betting board (used by solo Roulette and Live Roulette).
 import { $, $$, html, fmt } from './ui.js';
+import { sound } from './sound.js';
+import * as fx from './fx.js';
 
 export const WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 export const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
@@ -36,7 +38,7 @@ export function boardHtml() {
 }
 
 export function wheelHtml() {
-  return `<div class="wheel-wrap"><div class="pointer"></div><canvas width="600" height="600"></canvas><div class="wheel-center">?</div></div>`;
+  return `<div class="wheel-wrap"><div class="pointer"></div><canvas width="600" height="600"></canvas><div class="ball-track"><i class="ball" hidden></i></div><div class="wheel-center">?</div></div>`;
 }
 
 // Draws the wheel into the canvas inside `wrap` and returns a spinner.
@@ -56,14 +58,27 @@ export function makeWheel(wrap) {
   });
   g.beginPath(); g.arc(0, 0, R * 0.68, 0, Math.PI * 2); g.fillStyle = '#3b2410'; g.fill();
   let rot = 0;
+  const track = $('.ball-track', wrap);
+  const ball = $('.ball', wrap);
+  const pointer = $('.pointer', wrap);
   return {
-    spinTo(n, ms = 4500) {
+    // The wheel turns one way, the ball races the other way along the rim, then drops and
+    // bounces into the winning pocket, which ends up under the pointer.
+    async spinTo(n, ms = 4500) {
       center.className = 'wheel-center';
       center.textContent = '…';
       const idx = WHEEL.indexOf(n);
-      rot = rot - (rot % 360) + 360 * 6 + (360 - idx * (360 / 37));
-      canvas.style.transition = `transform ${ms}ms cubic-bezier(.12,.7,.2,1)`;
-      canvas.style.transform = `rotate(${rot}deg)`;
+      const from = rot % 360;
+      rot = 360 * 5 + (360 - idx * (360 / 37));
+      ball.hidden = false;
+      const ballDone = fx.tween(ms, (e, k) => {
+        track.style.transform = `rotate(${-360 * 9 * (1 - e)}deg)`;
+        // Rim -> pocket, with three shrinking bounces.
+        const d = Math.max(0, (k - 0.6) / 0.4);
+        const drop = d <= 0 ? 0 : 1 - Math.abs(Math.cos(d * Math.PI * 3.5)) * Math.pow(1 - d, 1.6);
+        ball.style.top = (1.2 + drop * 12.3) + '%';
+      }, fx.ease.out);
+      await Promise.all([ballDone, fx.spin(canvas, from, rot, ms, { seg: 360 / 37, onTick: () => { sound.tick(); fx.replay(pointer, 'flap', 90); } })]);
     },
     show(n) {
       center.textContent = n === null || n === undefined ? '?' : n;
@@ -77,12 +92,14 @@ export function chipTracker(board, totalEl, cur) {
   const bets = new Map();
   let order = [];
   const total = () => [...bets.values()].reduce((a, b) => a + b.amount, 0);
+  let shown = new Map();
   function render() {
     $$('.chip-on', board).forEach((c) => c.remove());
     for (const [k, b] of bets) {
       const cell = board.querySelector(`[data-k="${k}"]`);
-      if (cell) cell.append(html(`<span class="chip-on">${chipLabel(b.amount)}</span>`));
+      if (cell) cell.append(html(`<span class="chip-on ${shown.get(k) === b.amount ? 'still' : ''}">${chipLabel(b.amount)}</span>`));
     }
+    shown = new Map([...bets].map(([k, b]) => [k, b.amount]));
     if (totalEl) totalEl.textContent = fmt(total()) + ' ' + cur;
   }
   function add(k, amount) {

@@ -18,7 +18,7 @@ export async function renderShop(root, { state, setBalance, showUnlocked, onChan
   try { s = (await api.get('/api/shop')).shop; } catch (e) { root.innerHTML = `<div class="panel"><p class="loss">${esc(e.message)}</p></div>`; return; }
 
   const el = html(`<div>
-    <div class="section-title" style="margin-top:0"><h1>🛍️ Shop</h1><span class="muted">Balance <b class="gold" id="sb"></b> ${esc(cur)}</span></div>
+    <div class="section-title" style="margin-top:0"><h1>Shop</h1><span class="muted">Balance <b class="gold" id="sb"></b> ${esc(cur)}</span></div>
     <div class="panel shop-preview"><div id="preview"></div>
       <p class="muted" style="margin:6px 0 0;font-size:.85rem">Everything here is cosmetic and bought with fictional ${esc(state.config.currencyName)}. It never changes your odds.</p></div>
     <div id="sections"></div></div>`);

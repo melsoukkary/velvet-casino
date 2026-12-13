@@ -43,7 +43,7 @@ export async function renderFriends(root, { state, ctx, onChange }) {
   try { data = await api.get('/api/friends'); } catch (e) { root.innerHTML = `<div class="panel"><p class="loss">${esc(e.message)}</p></div>`; return () => {}; }
 
   const el = html(`<div>
-    <div class="section-title" style="margin-top:0"><h1>👥 Friends</h1><span class="muted" id="f-count"></span></div>
+    <div class="section-title" style="margin-top:0"><h1>Friends</h1><span class="muted" id="f-count"></span></div>
     <div class="panel">
       <form id="add" class="add-friend" autocomplete="off">
         <input class="input" name="username" placeholder="Friend's username" maxlength="16" required aria-label="Friend's username">
@@ -72,7 +72,7 @@ export async function renderFriends(root, { state, ctx, onChange }) {
 
   function draw() {
     $('#f-count', el).textContent = `${data.friends.length} friend${data.friends.length === 1 ? '' : 's'} · ${data.friends.filter((f) => f.online).length} online`;
-    $('#incoming', el).innerHTML = data.incoming.length ? `<div class="panel requests" style="margin-top:18px"><h3>📨 Friend requests (${data.incoming.length})</h3>
+    $('#incoming', el).innerHTML = data.incoming.length ? `<div class="panel requests" style="margin-top:18px"><h3>Friend requests (${data.incoming.length})</h3>
       ${data.incoming.map((f) => person(f, `<button class="btn btn-sm btn-primary" data-act="accept">Accept</button><button class="btn btn-sm" data-act="decline">Decline</button>`)).join('')}</div>` : '';
     $('#list', el).innerHTML = data.friends.length ? data.friends.map((f) => person(f, `
         <button class="btn btn-sm btn-primary" data-act="duel" title="Challenge to a private duel">⚔️ Duel</button>

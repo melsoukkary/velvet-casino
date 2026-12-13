@@ -33,7 +33,7 @@ export async function renderPlayer(root, name, { state, ctx, gameName, gameIcon,
       <div class="stat"><div class="k">Duel wins</div><div class="v">${fmt(s.duelWins)}</div></div>
       <div class="stat"><div class="k">Friends</div><div class="v">${fmt(s.friends)}</div></div>
     </div>
-    <div class="section-title"><h2>🏅 Achievements</h2><span class="muted">${got.size} of ${cfg.achievements.length}</span></div>
+    <div class="section-title"><h2>Achievements</h2><span class="muted">${got.size} of ${cfg.achievements.length}</span></div>
     <div class="ach-grid">${cfg.achievements.map((a) => `<div class="ach ${got.has(a.id) ? 'unlocked' : 'locked'}"><div class="ai">${a.icon}</div><div><b>${esc(a.name)}</b><small>${esc(a.desc)}</small></div></div>`).join('')}</div>
   </div>`);
   root.innerHTML = '';

@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { sound } from './sound.js';
 import * as ui from './ui.js';
+import * as fx from './fx.js';
 import { $, $$, esc, fmt, fmtSigned, html } from './ui.js';
 
 import slots from './games/slots.js';
@@ -21,6 +22,8 @@ import tower from './games/tower.js';
 import chicken from './games/chicken.js';
 import pump from './games/pump.js';
 import scratch from './games/scratch.js';
+import fish from './games/fish.js';
+import penalty from './games/penalty.js';
 import dragontiger from './games/dragontiger.js';
 import liveCrash from './games/live-crash.js';
 import liveRoulette from './games/live-roulette.js';
@@ -30,13 +33,14 @@ import pokerRoom from './games/poker-room.js';
 import horses from './games/horses.js';
 import sports from './games/sports.js';
 import { live, liveState } from './live.js';
+import { art, artColors, icon, installArt } from './art.js';
 import { renderRewards } from './rewards.js';
 import { renderFriends } from './friends.js';
 import { renderShop } from './shop.js';
 import { renderPlayer } from './player.js';
 import { renderAdmin } from './admin.js';
 
-const GAMES = [chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
+const GAMES = [fish, penalty, chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
 const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 // History rows that aren't games.
@@ -59,13 +63,14 @@ function setBalance(n, animate = true) {
     box.classList.remove('up', 'down');
     void box.offsetWidth;
     box.classList.add(target > from ? 'up' : 'down');
-    setTimeout(() => box.classList.remove('up', 'down'), 700);
+    clearTimeout(box._t);
+    box._t = setTimeout(() => box.classList.remove('up', 'down'), 700);
   }
   if (!animate || Math.abs(target - from) < 2) { el.textContent = fmt(target); return; }
   const t0 = performance.now();
   const dur = 600;
   const step = (t) => {
-    const k = Math.min(1, (t - t0) / dur);
+    const k = Math.min(1, Math.max(0, (t - t0) / dur));
     const e = 1 - Math.pow(1 - k, 3);
     el.textContent = fmt(from + (target - from) * e);
     if (k < 1) balAnim = requestAnimationFrame(step);
@@ -200,8 +205,10 @@ setInterval(() => {
 }, 20000);
 
 // --------------------------- Context for games -------------------------------
+let playing = null; // context of the game on screen
 function makeCtx() {
-  return {
+  const self = {
+    alive: true, // false once the player has left the game
     config: state.config,
     cur: state.config.currencyShort,
     balance: () => state.user.balance,
@@ -239,13 +246,14 @@ function makeCtx() {
       if (res.done) {
         trackRound(res);
         state.user.stats.rounds++;
-        if (effects) ui.celebrate(res);
+        if (effects && self.alive) ui.celebrate(res);
       }
       showUnlocked(res.unlocked);
       showProgress(res);
       if (res.done && state.user.balance < 100) setTimeout(maybeOfferRefill, 1500);
     },
   };
+  return self;
 }
 
 // Live stream events that matter app-wide (balance, rewards, online count).
@@ -444,10 +452,10 @@ function renderAuth() {
   view.innerHTML = '';
   const el = html(`<div class="auth-wrap">
     <div class="auth-hero">
-      <h1>Velvet Casino Arcade</h1>
+      <div class="auth-fan">${['blackjack', 'fish', 'roulette', 'penalty', 'crash'].map((id) => `<div class="gc" style="${artColors(id)}"><div class="gc-art">${art(id)}</div></div>`).join('')}</div>
+      <h1>Velvet Casino</h1>
       <p>${GAMES.length + LIVE_GAMES.length} casino-style games (including live multiplayer with friends), daily tasks, achievements and leaderboards, all played with <b class="gold">${esc(cfg.currencyName)}</b>,
         a <b>100% fictional</b> currency. No real money, no purchases, no prizes. Just for fun.</p>
-      <div class="chips">${GAMES.map((g) => `<span>${g.icon} ${g.name}</span>`).join('')}</div>
       <p class="muted" style="font-size:.9rem;margin-top:18px">Every new player starts with ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)}. Ages ${cfg.minAge}+.</p>
     </div>
     <div class="panel auth-card">
@@ -500,22 +508,22 @@ function renderAuth() {
 }
 
 // -------------------------------- Lobby --------------------------------------
-const GRADS = {
-  slots: 'linear-gradient(135deg,#7c3aed,#3b0764)', blackjack: 'linear-gradient(135deg,#166534,#052e16)', roulette: 'linear-gradient(135deg,#b91c1c,#3f0d0d)',
-  crash: 'linear-gradient(135deg,#ea580c,#431407)', mines: 'linear-gradient(135deg,#0f766e,#042f2e)', plinko: 'linear-gradient(135deg,#db2777,#3b0820)',
-  poker: 'linear-gradient(135deg,#1d4ed8,#0b1a45)', baccarat: 'linear-gradient(135deg,#a16207,#2b1a03)', dice: 'linear-gradient(135deg,#4338ca,#140f3d)',
-  coinflip: 'linear-gradient(135deg,#ca8a04,#3a2702)', keno: 'linear-gradient(135deg,#0891b2,#082f3a)', hilo: 'linear-gradient(135deg,#be123c,#3b0714)',
-  tower: 'linear-gradient(135deg,#65a30d,#1a2e05)', limbo: 'linear-gradient(135deg,#9333ea,#2a0b45)', wheel: 'linear-gradient(135deg,#0d9488,#05302c)',
-  chicken: 'linear-gradient(135deg,#facc15,#b45309 55%,#3f1d02)', pump: 'linear-gradient(135deg,#ec4899,#6d28d9 60%,#1e0b3d)',
-  scratch: 'linear-gradient(135deg,#94a3b8,#475569 50%,#1e1b4b)', dragontiger: 'linear-gradient(135deg,#dc2626,#7c2d12 50%,#a16207)',
-  livecrash: 'linear-gradient(135deg,#f97316,#7c2d12 60%,#3b0a6b)', liveroulette: 'linear-gradient(135deg,#dc2626,#450a0a 60%,#3b0a6b)', duel: 'linear-gradient(135deg,#eab308,#422006 60%,#3b0a6b)',
-  liveblackjack: 'linear-gradient(135deg,#16a34a,#052e16 60%,#3b0a6b)', pokerroom: 'linear-gradient(135deg,#2563eb,#0b1a45 60%,#3b0a6b)',
-  horses: 'linear-gradient(135deg,#a16207,#3f2a06 55%,#14532d)', sports: 'linear-gradient(135deg,#0ea5e9,#0c4a6e 55%,#14532d)',
-};
+// Lobby filters. A game can be in more than one.
+const FILTERS = [
+  ['all', 'All games'], ['live', 'Live', LIVE_GAMES.map((g) => g.id)],
+  ['cards', 'Cards', ['pokerroom', 'liveblackjack', 'blackjack', 'poker', 'baccarat', 'dragontiger', 'hilo']],
+  ['tables', 'Dice & wheels', ['roulette', 'liveroulette', 'dice', 'wheel']],
+  ['risk', 'Cash out in time', ['penalty', 'crash', 'livecrash', 'mines', 'tower', 'chicken', 'pump', 'hilo']],
+  ['skill', 'Action', ['fish', 'penalty', 'chicken', 'pump', 'horses', 'livecrash']],
+  ['quick', 'Quick play', ['slots', 'plinko', 'scratch', 'keno', 'limbo', 'dice', 'coinflip', 'duel']],
+];
+const gameTile = (g, tag, resume = false, live = false) => `<a class="gc ${live ? 'gc-live' : ''}" href="#/play/${g.id}" data-id="${g.id}" style="${artColors(g.id)}">
+  <div class="gc-art">${art(g.id)}</div>${tag ? `<span class="gc-tag ${resume ? 'resume' : ''}">${tag}</span>` : ''}
+  <div class="gc-text"><h3>${g.name}</h3>${live ? `<div class="gc-live-text" data-live="${g.id}">${liveCount(g.id)}</div>` : ''}<p>${g.desc}</p></div></a>`;
 
 const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : EXTRA_NAMES[id] || id);
 function feedRow(f) {
-  return `<div class="feed-row"><span>${ui.who(f)}</span><span class="muted">${esc(gameName(f.game))}</span>
+  return `<div class="feed-row" data-key="${esc(`${f.username}|${f.game}|${f.profit}|${f.t || ''}`)}"><span>${ui.who(f)}</span><span class="muted">${esc(gameName(f.game))}</span>
     <span class="gold">${f.mult}x</span><span class="win">+${fmt(f.profit)}</span></div>`;
 }
 function liveCount(id) {
@@ -533,69 +541,90 @@ function liveCount(id) {
   return n ? `${n} open duel${n === 1 ? '' : 's'}` : 'Start a duel';
 }
 
+let curtainShown = false; // the curtain only opens once per visit
 async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
   const u = state.user;
   const cur = state.config.currencyShort;
   const net = u.stats.won - u.stats.wagered;
-  const el = html(`<div>
-    <div class="hero">
-      <div>
-        <h1>Welcome back, ${esc(u.username)} ${esc(u.avatar)}</h1>
-        <p>Pick a game and play with fictional ${esc(state.config.currencyName)}. Good luck!</p>
+  const el = html(`<div class="lobby">
+    <section class="marquee ${curtainShown ? '' : 'opening'}">
+      <div class="mq-curtain l"></div><div class="mq-curtain r"></div><div class="mq-valance"></div>
+      <div class="mq-inner">
+        <p class="mq-hi">Welcome back, <b>${esc(u.username)}</b></p>
+        <h1 class="mq-label">Progressive Jackpot</h1>
+        <div class="mq-amt"><b id="jp-big">${fmt(jp.shown || jp.pool)}</b><span>${esc(cur)}</span></div>
+        <p class="mq-sub">Any round of 10+ ${esc(cur)}, on any game, can win the whole pot.</p>
+        <div class="row" id="hero-actions"></div>
+        <div class="jp-wins" id="jp-wins"></div>
       </div>
-      <div class="row" id="hero-actions"></div>
+    </section>
+    <div class="ledger">
+      <div><span>Balance</span><b class="gold">${fmt(u.balance)}</b></div>
+      <div><span>Rounds</span><b>${fmt(u.stats.rounds)}</b></div>
+      <div><span>Net result</span><b class="${net >= 0 ? 'win' : 'loss'}">${fmtSigned(net)}</b></div>
+      <div><span>Biggest win</span><b>${fmt(u.stats.biggestWin)}</b></div>
+      <a href="#/rewards"><span>Level ${u.level}</span><div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></a>
+      <a href="#/rewards"><span>Tasks</span><b class="${u.tasksClaimable ? 'gold' : ''}">${u.tasksClaimable ? 'Claim now' : 'View'}</b></a>
     </div>
-    <div class="stat-strip">
-      <div class="stat"><div class="k">Balance</div><div class="v gold">${fmt(u.balance)}</div></div>
-      <div class="stat"><div class="k">Rounds played</div><div class="v">${fmt(u.stats.rounds)}</div></div>
-      <div class="stat"><div class="k">Net result</div><div class="v ${net >= 0 ? 'win' : 'loss'}">${fmtSigned(net)}</div></div>
-      <div class="stat"><div class="k">Biggest win</div><div class="v">${fmt(u.stats.biggestWin)}</div></div>
-      <div class="stat"><div class="k">Level</div><div class="v">⭐ ${u.level}</div>
-        <div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></div>
-      <a class="stat stat-link" href="#/rewards"><div class="k">Tasks</div><div class="v">${u.tasksClaimable ? '🎁 Claim now' : '📋 View'}</div></a>
+    <div class="finder">
+      <div class="finder-tabs" role="tablist">${FILTERS.map(([id, label]) => `<button role="tab" data-f="${id}" aria-selected="${id === 'all'}">${label}</button>`).join('')}</div>
+      <label class="finder-search">${icon('search')}<input type="search" placeholder="Search games" aria-label="Search games"></label>
     </div>
-    <div class="jp-banner">
-      <div class="jp-main"><span class="jp-label">💰 PROGRESSIVE JACKPOT</span><span class="jp-amount"><b id="jp-big">${fmt(jp.shown || jp.pool)}</b> ${esc(cur)}</span>
-        <span class="jp-sub">Every round of 10+ ${esc(cur)} on any game can win the whole pot. Bigger bets = better chance. The pot grows with every bet.</span></div>
-      <div class="jp-wins" id="jp-wins"></div>
-    </div>
-    <div class="section-title"><h2><span class="live-dot"></span> Live Multiplayer</h2><span class="muted" id="lobby-online"><b>${liveState.online || 1}</b> online</span></div>
-    <div class="live-layout">
-      <div class="games-grid live-grid">
-        ${LIVE_GAMES.map((g) => `<a class="game-card live-card" href="#/play/${g.id}" style="--g:${GRADS[g.id]}">
-            <span class="tag">● ${g.tag}</span><span class="gi">${g.icon}</span><h3>${g.name}</h3><p>${g.desc}</p>
-            <div class="live-sub" data-live="${g.id}">${liveCount(g.id)}</div></a>`).join('')}
+    <section data-sec>
+      <div class="section-title"><h2>Live tables</h2><span class="muted" id="lobby-online"><span class="live-dot"></span><b>${liveState.online || 1}</b> online</span></div>
+      <div class="live-layout">
+        <div class="gc-grid gc-grid-live">${LIVE_GAMES.map((g) => gameTile(g, '', false, true)).join('')}</div>
+        <div class="panel feed"><h3>Latest big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
       </div>
-      <div class="panel feed"><h3>🏆 Live big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
-    </div>
-    <div class="section-title"><h2>Solo Games</h2><span class="muted">${GAMES.length} games</span></div>
-    <div class="games-grid">
-      ${GAMES.map((g) => `<a class="game-card" href="#/play/${g.id}" style="--g:${GRADS[g.id]}">
-          <span class="tag ${u.active.includes(g.id) ? 'resume' : ''}">${u.active.includes(g.id) ? '● IN PROGRESS' : g.tag}</span>
-          <span class="gi">${g.icon}</span><h3>${g.name}</h3><p>${g.desc}</p></a>`).join('')}
-    </div></div>`);
+    </section>
+    <section data-sec>
+      <div class="section-title"><h2>House games</h2><span class="muted">${GAMES.length} games</span></div>
+      <div class="gc-grid">${GAMES.map((g) => (u.active.includes(g.id) ? gameTile(g, 'In progress', true) : gameTile(g, ['fish', 'penalty'].includes(g.id) ? 'New' : ''))).join('')}</div>
+    </section>
+    <p class="muted finder-none" hidden>No games match that. Try another word or pick "All games".</p></div>`);
+  curtainShown = true;
+  let filter = 'all';
+  const applyFilter = () => {
+    const ids = (FILTERS.find((f) => f[0] === filter) || [])[2];
+    const q = $('.finder-search input', el).value.trim().toLowerCase();
+    let shown = 0;
+    $$('.gc', el).forEach((c) => {
+      const ok = (!ids || ids.includes(c.dataset.id)) && (!q || GAME_BY_ID[c.dataset.id].name.toLowerCase().includes(q));
+      c.hidden = !ok;
+      if (ok) shown++;
+    });
+    $$('[data-sec]', el).forEach((s) => (s.hidden = !s.querySelector('.gc:not([hidden])')));
+    $('.finder-none', el).hidden = shown > 0;
+  };
+  $$('.finder-tabs button', el).forEach((b) => b.addEventListener('click', () => {
+    filter = b.dataset.f;
+    sound.click();
+    $$('.finder-tabs button', el).forEach((x) => x.setAttribute('aria-selected', x === b));
+    applyFilter();
+  }));
+  $('.finder-search input', el).addEventListener('input', applyFilter);
   root.append(el);
   // Keep the live section fresh while the lobby is open.
   const refreshLive = () => {
     if (!el.isConnected) return;
     $$('[data-live]', el).forEach((x) => (x.textContent = liveCount(x.dataset.live)));
     $('#lobby-online b', el).textContent = liveState.online || 1;
-    $('#feed', el).innerHTML = liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>';
+    ui.swapList($('#feed', el), liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>');
     $('#jp-wins', el).innerHTML = jp.wins.length
-      ? `<div class="muted" style="font-size:.75rem;font-weight:800">RECENT WINNERS</div>${jp.wins.slice(0, 4).map((w) => `<div class="jp-win">${esc(w.avatar)} <a href="#/u/${encodeURIComponent(w.username)}">${esc(w.username)}</a> <b class="gold">${fmt(w.amount)}</b> <span class="muted">${ui.timeAgo(w.t)}</span></div>`).join('')}`
-      : '<div class="muted" style="font-size:.85rem">No winners yet. It could be you!</div>';
+      ? `<span class="muted">Last winners</span>${jp.wins.slice(0, 3).map((w) => `<div class="jp-win">${esc(w.avatar)} <a href="#/u/${encodeURIComponent(w.username)}">${esc(w.username)}</a> <b class="gold">${fmt(w.amount)}</b> <span class="muted">${ui.timeAgo(w.t)}</span></div>`).join('')}`
+      : '<span class="muted">Nobody has hit it yet.</span>';
   };
   refreshLive();
   const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'jackpotwin'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => offs.forEach((f) => f());
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
-    const b = html(`<button class="btn btn-primary">🎁 Claim daily +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
+    const b = html(`<button class="btn btn-primary btn-lg">Claim daily +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
     b.onclick = claimDaily;
     actions.append(b);
   } else {
-    actions.append(html(`<span class="muted">🔥 ${u.daily.streak}-day streak · next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
+    actions.append(html(`<span class="mq-streak">${u.daily.streak}-day streak · next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
   }
   if (u.refill.eligible) {
     const b = html(`<button class="btn btn-purple" ${u.refill.available ? '' : 'disabled'}>🪙 ${u.refill.available ? `Free refill +${fmt(u.refill.amount)}` : `Refill in ${ui.countdown(u.refill.nextAt)}`}</button>`);
@@ -616,7 +645,7 @@ async function renderLobby(root) {
 // ----------------------------- Leaderboard -----------------------------------
 async function renderLeaderboard(root, type = 'balance') {
   const types = { balance: 'Top balance', level: 'Level', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
-  const el = html(`<div><div class="section-title" style="margin-top:0"><h1>🏆 Leaderboard</h1><span class="muted lb-rank"></span></div>
+  const el = html(`<div><div class="section-title" style="margin-top:0"><h1>Leaderboard</h1><span class="muted lb-rank"></span></div>
     <div class="tabs">${Object.entries(types).map(([k, v]) => `<button class="btn btn-sm ${k === type ? 'btn-primary' : ''}" data-t="${k}">${v}</button>`).join('')}</div>
     <div class="panel table-wrap"><div class="spinner"></div></div></div>`);
   root.append(el);
@@ -751,7 +780,8 @@ async function renderProfile(root, tab = 'stats') {
 // -------------------------------- Router -------------------------------------
 async function render() {
   if (bannedShown) return;
-  if (state.cleanup){ try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
+  if (playing) { playing.alive = false; playing = null; }
+  if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
   view.innerHTML = '';
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
   if (!state.user) { live.disconnect(); return renderAuth(); }
@@ -763,6 +793,7 @@ async function render() {
   updateLevelChip();
   updateRewardsDot();
   updateFriendsBadge();
+  askMotion();
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   const page = parts[0] || 'lobby';
   $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'play' ? 'lobby' : page)));
@@ -771,7 +802,8 @@ async function render() {
   if (page === 'play' && GAME_BY_ID[parts[1]]) {
     const g = GAME_BY_ID[parts[1]];
     document.title = `${g.name} · Velvet Casino Arcade`;
-    state.cleanup = g.mount(view, makeCtx()) || null;
+    playing = makeCtx();
+    state.cleanup = g.mount(view, playing) || null;
     return;
   }
   document.title = 'Velvet Casino Arcade: Play-Money Games';
@@ -808,10 +840,36 @@ async function render() {
 
 function toggleSound() {
   const on = sound.toggle();
-  $('#sound-btn').textContent = on ? '🔊' : '🔇';
+  $('#sound-btn').innerHTML = icon(on ? 'sound' : 'mute');
+}
+
+// ✨ button: animations on/off. Devices set to "reduce motion" start with them off, so ask once.
+function syncMotion() {
+  const on = !fx.reduced(), b = $('#motion-btn');
+  b.classList.toggle('off', !on);
+  b.setAttribute('aria-pressed', on);
+  b.title = on ? 'Animations: on' : 'Animations: off';
+}
+function toggleMotion() {
+  fx.setMotion(fx.reduced());
+  syncMotion();
+  ui.toast(fx.reduced() ? 'Animations are off.' : 'Animations are on.', { icon: '✨' });
+}
+let motionAsked = false;
+function askMotion() {
+  if (motionAsked || fx.motionChosen() || !fx.deviceReduced()) return;
+  motionAsked = true;
+  ui.modal({
+    icon: '✨', title: 'Turn on animations?',
+    body: 'Your device is set to reduce motion, so spins, dice rolls and win effects are switched off here. You can change this any time with the sparkle button at the top.',
+    buttons: [{ label: 'Keep them off', value: 'off' }, { label: 'Turn on', cls: 'btn-primary', value: 'on' }],
+    dismissable: false,
+  }).then((v) => { fx.setMotion(v === 'on'); syncMotion(); });
 }
 
 async function boot() {
+  installArt();
+  $$('[data-icon]').forEach((x) => (x.innerHTML = icon(x.dataset.icon)));
   view.innerHTML = '<div class="spinner"></div>';
   try {
     state.config = await api.get('/api/config');
@@ -821,8 +879,10 @@ async function boot() {
   }
   $$('[data-cur-name]').forEach((x) => (x.textContent = state.config.currencyName));
   $('#balance .coin').textContent = state.config.currencyShort;
-  $('#sound-btn').textContent = sound.enabled ? '🔊' : '🔇';
+  $('#sound-btn').innerHTML = icon(sound.enabled ? 'sound' : 'mute');
   $('#sound-btn').addEventListener('click', toggleSound);
+  $('#motion-btn').addEventListener('click', toggleMotion);
+  syncMotion();
   $('#daily-btn').addEventListener('click', claimDaily);
   try {
     state.user = (await api.get('/api/me')).user;

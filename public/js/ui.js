@@ -1,4 +1,8 @@
 import { sound } from './sound.js';
+import * as fx from './fx.js';
+import { art, artColors, icon } from './art.js';
+
+export const { confetti } = fx;
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -54,44 +58,13 @@ export function modal({ icon = '', title = '', body = '', buttons = [{ label: 'O
   });
 }
 
-// -------------------------------- Confetti -----------------------------------
-let fxParts = [];
-let fxRunning = false;
-export function confetti(amount = 120) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const c = $('#fx');
-  const ctx = c.getContext('2d');
-  c.width = innerWidth; c.height = innerHeight;
-  const colors = ['#f5c542', '#8b5cf6', '#a78bfa', '#fde68a', '#22c55e', '#ffffff'];
-  for (let i = 0; i < amount; i++) {
-    fxParts.push({
-      x: innerWidth / 2 + (Math.random() - 0.5) * 200, y: innerHeight * 0.45,
-      vx: (Math.random() - 0.5) * 16, vy: -Math.random() * 16 - 4, r: Math.random() * 6 + 3,
-      c: colors[(Math.random() * colors.length) | 0], rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, life: 1,
-    });
-  }
-  if (fxRunning) return;
-  fxRunning = true;
-  const step = () => {
-    ctx.clearRect(0, 0, c.width, c.height);
-    fxParts = fxParts.filter((p) => p.life > 0 && p.y < c.height + 40);
-    for (const p of fxParts) {
-      p.vy += 0.45; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.rot += p.vr; p.life -= 0.008;
-      ctx.save(); ctx.globalAlpha = Math.max(0, p.life); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-      ctx.fillStyle = p.c; ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore();
-    }
-    if (fxParts.length) requestAnimationFrame(step);
-    else { fxRunning = false; ctx.clearRect(0, 0, c.width, c.height); }
-  };
-  requestAnimationFrame(step);
-}
-
 // ------------------------------- Game shell ----------------------------------
 export function gameShell(container, game, { felt = false } = {}) {
   const el = html(`<div>
     <div class="game-head">
-      <a class="back" href="#/" aria-label="Back to lobby">←</a>
-      <div><h1>${game.icon} ${game.name}</h1><div class="sub">${game.desc}</div></div>
+      <a class="back" href="#/" aria-label="Back to lobby">${icon('back')}</a>
+      <span class="gh-art" style="${artColors(game.id)}">${art(game.id)}</span>
+      <div><h1>${game.name}</h1><div class="sub">${game.desc}</div></div>
     </div>
     <div class="game-layout">
       <aside class="panel controls"></aside>
@@ -101,69 +74,80 @@ export function gameShell(container, game, { felt = false } = {}) {
   return { controls: $('.controls', el), stage: $('.stage', el), banner: $('.result-banner', el) };
 }
 
-let bannerTimer;
 export function showBanner(banner, res, cur, extra = '') {
-  clearTimeout(bannerTimer);
+  if (!banner.isConnected) return;
+  clearTimeout(banner._t);
   const profit = res.payout - res.bet;
-  if (res.payout > 0 && profit >= 0) {
-    banner.className = 'result-banner show';
+  const stage = banner.closest('.stage');
+  const won = res.payout > 0 && profit >= 0;
+  banner.className = 'result-banner' + (won ? (profit > 0 ? ' gain' : '') : ' lose');
+  if (won) {
     banner.innerHTML = profit > 0
       ? `<span class="gold">+${fmt(profit)} ${cur}</span><small>${res.mult}x ${extra}</small>`
       : `Push<small>Bet returned ${extra}</small>`;
   } else {
-    banner.className = 'result-banner show lose';
     banner.innerHTML = res.payout > 0 ? `<span class="loss">−${fmt(-profit)} ${cur}</span><small>${extra || `returned ${fmt(res.payout)}`}</small>` : `<span class="loss">No win</span><small>${extra || `−${fmt(res.bet)} ${cur}`}</small>`;
   }
-  bannerTimer = setTimeout(() => banner.classList.remove('show'), 1900);
+  void banner.offsetWidth; // restart the entrance even when rounds come quickly
+  banner.classList.add('show');
+  // A glow around the whole table in the colour of the result.
+  if (stage) { stage.classList.remove('fx-win', 'fx-lose'); if (profit) fx.replay(stage, profit > 0 ? 'fx-win' : 'fx-lose', 1100); }
+  banner._t = setTimeout(() => banner.classList.remove('show'), 2100);
 }
 
 // Play the right sound/effects for a finished round.
 export function celebrate(res) {
   if (!res || !res.done) return;
   if (res.payout > res.bet) {
-    if (res.mult >= 10) { sound.bigWin(); confetti(180); bigWin(res); } else { sound.win(); if (res.mult >= 3) confetti(70); }
+    fx.coinsToBalance($('.stage'), Math.min(22, 5 + Math.round(res.mult * 1.5)));
+    if (res.mult >= 10) { sound.bigWin(); confetti(160); bigWin(res); } else { sound.win(); if (res.mult >= 3) confetti(90); }
   } else if (res.payout < res.bet) sound.lose();
 }
 
-// Full-screen "BIG WIN" moment with a coin shower and a counting-up amount.
+// Full-screen "BIG WIN" moment: the amount counts up and the title climbs through the tiers it passes.
 let bigWinEl = null;
 export function bigWin(res) {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (bigWinEl) bigWinEl.remove();
   const profit = Math.max(0, res.payout - res.bet);
-  const title = res.mult >= 100 ? 'LEGENDARY WIN' : res.mult >= 50 ? 'MEGA WIN' : 'BIG WIN';
+  const titles = ['BIG WIN', 'MEGA WIN', 'LEGENDARY WIN'];
+  const tier = res.mult >= 100 ? 2 : res.mult >= 50 ? 1 : 0;
   const el = html(`<div class="bigwin" role="status"><div class="bw-rays"></div>
-    <div class="bw-box"><div class="bw-title">${title}</div><div class="bw-amt">+<span>0</span></div><div class="bw-mult">${Math.floor(res.mult * 100) / 100}x</div></div></div>`);
-  if (!reduced) {
-    for (let i = 0; i < 28; i++) {
-      const c = document.createElement('i');
-      c.className = 'bw-coin';
-      c.textContent = i % 5 ? '🪙' : '💎';
-      c.style.left = Math.random() * 100 + '%';
-      c.style.animationDelay = Math.random() * 1.2 + 's';
-      c.style.animationDuration = 1.4 + Math.random() * 1.2 + 's';
-      c.style.fontSize = 18 + Math.random() * 22 + 'px';
-      el.append(c);
-    }
-  }
+    <div class="bw-box"><div class="bw-title">${titles[0]}</div><div class="bw-amt">+<span>0</span></div><div class="bw-mult">${Math.floor(res.mult * 100) / 100}x</div></div></div>`);
   document.body.append(el);
   bigWinEl = el;
+  const title = $('.bw-title', el);
   const span = $('.bw-amt span', el);
-  const t0 = performance.now();
-  const dur = reduced ? 0 : 1400;
-  const step = (t) => {
-    const k = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1;
-    span.textContent = fmt(Math.round(profit * (1 - Math.pow(1 - k, 3))));
-    if (k < 1 && el.isConnected) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
+  const dur = 1400 + tier * 700;
+  let shown = 0;
+  fx.coinFountain(50 + tier * 45, 1 + tier * 0.6);
+  fx.tween(dur, (e, k) => {
+    span.textContent = fmt(Math.round(profit * e));
+    const t = Math.min(tier, Math.floor(k * (tier + 1)));
+    if (t > shown) { // step up to the next title with a fresh slam
+      shown = t;
+      title.textContent = titles[t];
+      fx.replay(title, 'slam');
+      if (el.isConnected) { fx.burst(innerWidth / 2, innerHeight / 2, { n: 60, speed: 900, size: 5, life: 1 }); fx.ring(innerWidth / 2, innerHeight / 2, { r: 420, w: 14, life: 0.7 }); sound.reelStop(); }
+    }
+  }).then(() => fx.replay($('.bw-amt', el), 'slam'));
   const close = () => {
     if (!el.isConnected) return;
     el.classList.add('out');
     setTimeout(() => el.remove(), 350);
     if (bigWinEl === el) bigWinEl = null;
   };
-  setTimeout(close, 2600); // never blocks clicks (pointer-events: none), so play can continue
+  setTimeout(close, dur + 1300); // never blocks clicks (pointer-events: none), so play can continue
+}
+
+// Replace a list's HTML, animating only rows that weren't there before.
+// Rows are matched by their data-key.
+export function swapList(el, markup) {
+  if (!el || (el._markup === markup && el._first === el.firstChild)) return;
+  const seen = new Set($$('[data-key]', el).map((c) => c.dataset.key));
+  el.innerHTML = markup;
+  $$('[data-key]', el).forEach((c) => { if (seen.has(c.dataset.key)) c.classList.add('still'); });
+  el._markup = markup;
+  el._first = el.firstChild;
 }
 
 // ------------------------------- Bet control ---------------------------------
@@ -207,7 +191,8 @@ export function cardEl(c, { flip = false, delay = 0 } = {}) {
     const s = SUITS[c.s];
     el = html(`<div class="card ${c.s === 1 || c.s === 2 ? 'red' : ''} ${flip ? 'flip' : ''}"><div class="tl">${r}<small>${s}</small></div><div class="c">${s}</div></div>`);
   }
-  if (delay) el.style.animationDelay = `${delay}ms`;
+  if (delay) el.style.setProperty('--d', `${delay}ms`);
+  el.addEventListener('animationend', (e) => { if (e.target === el && !e.pseudoElement) el.classList.add('dealt'); });
   return el;
 }
 export const cardText = (c) => (RANKS[c.r] || c.r) + SUITS[c.s];

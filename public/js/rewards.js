@@ -1,6 +1,7 @@
 // Rewards page: level + XP, daily/weekly tasks, bonuses, daily login reward.
 import { api } from './api.js';
 import { sound } from './sound.js';
+import * as fx from './fx.js';
 import * as ui from './ui.js';
 import { esc, fmt, html } from './ui.js';
 
@@ -53,7 +54,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
         <button class="btn btn-primary" id="cb-claim" ${vip.cashback >= 1 ? '' : 'disabled'}>Claim cashback</button></div>
     </div>` : '';
   const el = html(`<div>
-    <div class="section-title" style="margin-top:0"><h1>🎁 Rewards</h1></div>
+    <div class="section-title" style="margin-top:0"><h1>Rewards</h1></div>
     <div class="rewards-top">
       <div class="panel level-card">
         <div class="level-badge">⭐<b>${data.level}</b></div>
@@ -70,11 +71,11 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
     </div>
     ${vipPanel}
     <div class="rewards-mid" style="margin-top:18px">
-      <div class="panel bw-panel"><div class="section-title" style="margin:0 0 8px"><h2 style="margin:0">🎡 Bonus Wheel</h2><span class="muted" id="bw-when"></span></div>
-        <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#7c3aed', '#4c1d95', '#a21caf', '#5b21b6', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
+      <div class="panel bw-panel"><div class="section-title" style="margin:0 0 8px"><h2 style="margin:0">Bonus Wheel</h2><span class="muted" id="bw-when"></span></div>
+        <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#a3213f', '#6d1230', '#a21caf', '#8f1d3a', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
         <button class="btn btn-primary btn-block" id="bw-spin">SPIN FOR FREE</button>
         <p class="muted" style="font-size:.78rem;margin:8px 0 0">One free spin every 3 hours, whatever your balance.</p></div>
-      <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">⚡ Quick Quests</h2><span class="muted">${fmt(data.quickClaims)} claimed today · ∞ unlimited</span></div>
+      <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">Quick Quests</h2><span class="muted">${fmt(data.quickClaims)} claimed today · ∞ unlimited</span></div>
         <p class="muted" style="font-size:.8rem;margin:-4px 0 6px">Unlimited short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count.</p>
         <div class="qq-streak"><div class="qq-bar"><i style="width:${((data.quickClaims % data.quickStreak) / data.quickStreak) * 100}%"></i></div>
           <span class="muted">Streak bonus: <b class="gold">+${fmt(data.quickStreakBonus)}</b> in ${data.quickStreak - (data.quickClaims % data.quickStreak)} more</span></div>
@@ -133,9 +134,9 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       const seg = 360 / n;
       const target = 360 * 6 + (360 - (res.index * seg + seg / 2));
       sound.spin();
-      wheelEl.style.transition = 'transform 4s cubic-bezier(.15,.85,.2,1)';
-      wheelEl.style.transform = `rotate(${target}deg)`;
-      await ui.sleep(4100);
+      const pointer = $('.bwheel-pointer', el);
+      await fx.spin(wheelEl, 0, target, 4200, { seg, onTick: () => { sound.tick(); fx.replay(pointer, 'flap', 90); } });
+      fx.pop(wheelEl, { n: 50, speed: 620, color: '#f5c542', r: 190 });
       state.user = res.user;
       setBalance(res.user.balance);
       sound.bigWin();
