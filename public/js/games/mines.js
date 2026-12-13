@@ -2,6 +2,9 @@ import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { sprite } from '../sprites.js';
+
+const GEM = sprite('emerald'), BOMB = sprite('bomb'), BLAST = sprite('blast');
 
 export default {
   id: 'mines', name: 'Mines', icon: '💣', tag: 'STRATEGY',
@@ -22,7 +25,7 @@ export default {
       <div class="info-line">Next gem <b id="next">–</b></div>
       <div class="info-line" style="margin-bottom:14px">Gems found <b id="gems">0</b></div>
       <button class="btn btn-primary btn-block" id="go">START GAME</button>
-      <button class="btn btn-block" id="rand" style="margin-top:8px" disabled>🎲 Pick random tile</button></div>`));
+      <button class="btn btn-block" id="rand" style="margin-top:8px" disabled>Pick random tile</button></div>`));
     stage.append(html(`<div style="width:100%;display:flex;flex-direction:column;align-items:center">
       <div class="mines-grid">${Array.from({ length: 25 }, (_, i) => `<button class="tile" data-i="${i}" disabled aria-label="Tile ${i + 1}"></button>`).join('')}</div></div>`));
 
@@ -57,7 +60,7 @@ export default {
       resetBoard();
       revealed = res.revealed.slice();
       curBet = res.bet;
-      revealed.forEach((i) => { tiles[i].classList.add('gem'); tiles[i].textContent = '💎'; tiles[i].disabled = true; });
+      revealed.forEach((i) => { tiles[i].classList.add('gem'); tiles[i].innerHTML = GEM; tiles[i].disabled = true; });
       setInfo(res);
       setPlaying(true);
       updateGo(res.mult);
@@ -68,9 +71,9 @@ export default {
       tiles.forEach((t, i) => {
         t.disabled = true;
         t.style.setProperty('--d', Math.round(120 + Math.hypot((i % 5) - (at % 5), Math.floor(i / 5) - Math.floor(at / 5)) * 70) + 'ms');
-        if (i === hit) { t.className = 'tile bomb'; t.textContent = '💥'; }
-        else if (res.mines.includes(i)) { if (!t.classList.contains('bomb')) { t.className = 'tile bomb ghost'; t.textContent = '💣'; } }
-        else if (!res.revealed.includes(i)) { t.className = 'tile gem ghost'; t.textContent = '💎'; }
+        if (i === hit) { t.className = 'tile bomb'; t.innerHTML = BLAST; }
+        else if (res.mines.includes(i)) { if (!t.classList.contains('bomb')) { t.className = 'tile bomb ghost'; t.innerHTML = BOMB; } }
+        else if (!res.revealed.includes(i)) { t.className = 'tile gem ghost'; t.innerHTML = GEM; }
       });
     }
 
@@ -112,7 +115,7 @@ export default {
       if (res.state === 'bust') { endRound(res, i); return; }
       revealed = res.revealed.slice();
       tiles[i].classList.add('gem');
-      tiles[i].textContent = '💎';
+      tiles[i].innerHTML = GEM;
       sound.gem();
       fx.pop(tiles[i], { n: 18, speed: 300, color: '#22c55e', colors: ['#a7f3d0', '#34d399', '#67e8f9', '#ffffff'] });
       if (res.state === 'cashed') { await sleep(250); endRound(res); return; }

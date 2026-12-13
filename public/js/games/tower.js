@@ -2,6 +2,9 @@ import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { sprite } from '../sprites.js';
+
+const GEM = sprite('diamond'), SKULL = sprite('skull'), BLAST = sprite('blast');
 
 export default {
   id: 'tower', name: 'Tower', icon: '🏰', tag: '8 LEVELS',
@@ -47,7 +50,7 @@ export default {
       $$('.tower-row', stage).forEach((r) => r.classList.toggle('active', playing && Number(r.dataset.lv) === res.level));
       $$('.ttile', stage).forEach((t) => (t.disabled = !(playing && Number(t.closest('.tower-row').dataset.lv) === res.level)));
       if (playing) {
-        res.picks.forEach((c, lv) => { const t = row(lv).querySelector(`[data-c="${c}"]`); t.className = 'ttile safe'; t.textContent = '💎'; });
+        res.picks.forEach((c, lv) => { const t = row(lv).querySelector(`[data-c="${c}"]`); t.className = 'ttile safe'; t.innerHTML = GEM; });
         $('#cur', controls).textContent = res.mult.toFixed(2) + 'x';
         $('#next', controls).textContent = res.next.toFixed(2) + 'x';
         go.className = 'btn btn-green btn-block';
@@ -64,8 +67,8 @@ export default {
       res.bombs.forEach((cols, lv) => {
         row(lv).style.setProperty('--d', Math.abs(lv - (res.picks.length - 1)) * 70 + 'ms');
         row(lv).querySelectorAll('.ttile').forEach((t, c) => {
-          if (cols.includes(c)) { if (res.picks[lv] === c) { t.className = 'ttile boom'; t.textContent = '💥'; } else { t.className = 'ttile trap ghost'; t.textContent = '☠️'; } }
-          else if (res.picks[lv] === c) { t.className = 'ttile safe'; t.textContent = '💎'; }
+          if (cols.includes(c)) { if (res.picks[lv] === c) { t.className = 'ttile boom'; t.innerHTML = BLAST; } else { t.className = 'ttile trap ghost'; t.innerHTML = SKULL; } }
+          else if (res.picks[lv] === c) { t.className = 'ttile safe'; t.innerHTML = GEM; }
         });
       });
     }
@@ -114,7 +117,7 @@ export default {
       if (!res) { render(st); return; }
       if (!stage.isConnected) return res.state === 'playing' ? undefined : finish(res);
       if (res.state === 'playing') { sound.gem(); render(res); fx.pop(t, { n: 18, speed: 300, color: '#22c55e', r: 80, colors: ['#a7f3d0', '#34d399', '#ffffff'] }); return; }
-      if (res.state === 'cashed') { t.className = 'ttile safe'; t.textContent = '💎'; sound.gem(); await sleep(250); }
+      if (res.state === 'cashed') { t.className = 'ttile safe'; t.innerHTML = GEM; sound.gem(); await sleep(250); }
       finish(res);
     });
 

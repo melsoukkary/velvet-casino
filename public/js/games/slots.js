@@ -3,8 +3,11 @@ import { $, $$, html } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
 
-const SYM = { cherry: '🍒', lemon: '🍋', orange: '🍊', grape: '🍇', bell: '🔔', diamond: '💎', seven: '7️⃣' };
-const KEYS = Object.keys(SYM);
+import { spriteUrl } from '../sprites.js';
+
+const KEYS = ['cherry', 'lemon', 'orange', 'grape', 'bell', 'diamond', 'seven'];
+const SYM = Object.fromEntries(KEYS.map((k) => [k, `<img class="spr" src="${spriteUrl(k)}" alt="${k}" draggable="false">`]));
+const bulbs = (n) => `<div class="bulbs">${Array.from({ length: n }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>`;
 const rand = () => KEYS[(Math.random() * KEYS.length) | 0];
 
 export default {
@@ -24,11 +27,11 @@ export default {
       <button class="btn btn-block" id="auto" style="margin-top:8px">▶ Auto spin</button>
       <h3 style="margin-top:18px">Paytable</h3>
       <table class="paytable">${pays.map((p) => `<tr data-k="3× ${p.id}"><td>${SYM[p.id].repeat(3)}</td><td>${p.pay3}x</td></tr>`).join('')}
-        <tr data-k="2× cherry"><td>Any two 🍒</td><td>1.5x</td></tr></table></div>`));
+        <tr data-k="2× cherry"><td>Any two ${SYM.cherry}</td><td>1.5x</td></tr></table></div>`));
 
     stage.append(html(`<div style="display:flex;flex-direction:column;align-items:center">
-      <div class="slot-machine"><div class="slot-title">★ VELVET SLOTS ★</div>
-        <div class="reels" id="reels">${[0, 1, 2].map(() => `<div class="reel"><div class="strip">${[rand(), rand(), rand()].map((s) => `<div class="sym">${SYM[s]}</div>`).join('')}</div></div>`).join('')}<div class="payline"></div></div>
+      <div class="slot-machine"><div class="slot-top">${bulbs(13)}<div class="slot-title">Velvet Slots</div></div>
+        <div class="reels" id="reels">${[0, 1, 2].map(() => `<div class="reel"><div class="strip">${[rand(), rand(), rand()].map((s) => `<div class="sym">${SYM[s]}</div>`).join('')}</div></div>`).join('')}<div class="payline"></div></div>${bulbs(13)}
       </div><div class="pills" id="hist"></div></div>`));
 
     const reels = $$('.reel', stage);
@@ -39,7 +42,7 @@ export default {
       const n = 16 + Math.floor(duration / 70);
       const draw = (list) => { strip.innerHTML = list.map((s) => `<div class="sym">${s}</div>`).join(''); };
       // The three visible symbols sit at the bottom of the new strip, so the spin starts seamlessly.
-      const current = [...strip.children].map((c) => c.textContent);
+      const current = [...strip.children].map((c) => c.innerHTML);
       const final = [SYM[rand()], SYM[result], SYM[rand()]];
       draw([...final, ...Array.from({ length: n }, () => SYM[rand()]), ...current]);
       const from = -(n + 3) * symH;
@@ -87,7 +90,7 @@ export default {
           if (pair && res.reels[i] !== 'cherry') return;
           const s = r.querySelectorAll('.sym')[1];
           s.classList.add('hit');
-          fx.pop(s, { n: 22, speed: 420, color: '#f5c542' });
+          fx.pop(s, { n: 26, speed: 460, color: '#f5c542' });
         });
       }
       ui.pill($('#hist', stage), res.reels.map((r) => SYM[r]).join(''), res.payout > res.bet ? 'g' : res.payout ? 'y' : 'r', 8);

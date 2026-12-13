@@ -2,6 +2,7 @@ import * as ui from '../ui.js';
 import { $, html, esc } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { symbol } from '../sprites.js';
 
 export default {
   id: 'scratch', name: 'Scratch Cards', icon: '🎟️', tag: 'UP TO 100x',
@@ -16,12 +17,12 @@ export default {
     controls.append(bet.el);
     controls.append(html(`<div>
       <button class="btn btn-primary btn-block" id="buy">BUY CARD</button>
-      <button class="btn btn-block" id="all" style="margin-top:8px" disabled>✨ Reveal all</button>
+      <button class="btn btn-block" id="all" style="margin-top:8px" disabled>Reveal all</button>
       <h3 style="margin-top:18px">Prizes</h3>
-      <table class="paytable">${PRIZES.map((p) => `<tr data-s="${esc(p.sym)}"><td>${p.sym} ${p.sym} ${p.sym}</td><td>${p.mult}x</td></tr>`).join('')}</table>
+      <table class="paytable">${PRIZES.map((p) => `<tr data-s="${esc(p.sym)}"><td>${symbol(p.sym).repeat(3)}</td><td>${p.mult}x</td></tr>`).join('')}</table>
       <p class="muted" style="font-size:.8rem">Drag across the silver coating to scratch. Each card can only win once.</p></div>`));
     stage.append(html(`<div class="scratch-card" id="card">
-      <div class="scratch-title">✦ VELVET SCRATCH ✦</div>
+      <div class="scratch-title">Velvet Scratch</div>
       <div class="scratch-area"><div class="scratch-grid" id="grid">${'<div class="sc-cell">?</div>'.repeat(9)}</div><canvas id="coat"></canvas></div>
       <div class="scratch-foot muted" id="hint">Buy a card to start</div></div>`));
 
@@ -41,7 +42,7 @@ export default {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.globalCompositeOperation = 'source-over';
       const grad = g.createLinearGradient(0, 0, r.width, r.height);
-      grad.addColorStop(0, '#9ca3af'); grad.addColorStop(0.5, '#e5e7eb'); grad.addColorStop(1, '#9ca3af');
+      [[0, '#8f99a8'], [0.2, '#eef2f7'], [0.38, '#a3adbb'], [0.55, '#f7f9fc'], [0.75, '#98a2b1'], [1, '#dfe5ec']].forEach(([o, c]) => grad.addColorStop(o, c));
       g.fillStyle = grad;
       g.fillRect(0, 0, r.width, r.height);
       g.fillStyle = 'rgba(80,80,90,.35)';
@@ -95,12 +96,12 @@ export default {
         const row = controls.querySelector(`tr[data-s="${CSS.escape(res.prize.sym)}"]`);
         row && row.classList.add('hl');
         setTimeout(() => row && row.classList.remove('hl'), 2500);
-        hint.innerHTML = `<b class="gold">3× ${res.prize.sym} · ${res.prize.mult}x!</b>`;
+        hint.innerHTML = `<b class="gold">3× ${symbol(res.prize.sym)} · ${res.prize.mult}x!</b>`;
       } else {
         cells.forEach((c) => c.classList.add('dim'));
         hint.textContent = 'No match this time';
       }
-      ui.showBanner(banner, res, ctx.cur, res.prize ? `3× ${res.prize.sym}` : 'No match');
+      ui.showBanner(banner, res, ctx.cur, res.prize ? `3× ${symbol(res.prize.sym)}` : 'No match');
       ctx.settle(res);
     }
 
@@ -111,7 +112,7 @@ export default {
       if (!r) { buy.disabled = false; return; }
       res = r;
       revealed = false;
-      grid.innerHTML = r.cells.map((s) => `<div class="sc-cell">${s}</div>`).join('');
+      grid.innerHTML = r.cells.map((s) => `<div class="sc-cell">${symbol(s)}</div>`).join('');
       $('#card', stage).classList.remove('deal'); void stage.offsetWidth; $('#card', stage).classList.add('deal');
       coat();
       sound.card();

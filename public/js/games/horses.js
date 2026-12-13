@@ -2,6 +2,9 @@ import * as ui from '../ui.js';
 import { $, $$, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { horse } from '../sprites.js';
+
+const COATS = ['#7a4522', '#a5713c', '#4a2a17', '#8d8279', '#93511f', '#3a2a24', '#b98a55', '#633a20'];
 import { live, liveState } from '../live.js';
 import { attachEmotes } from '../emotes.js';
 import { phaseTimer, flyChip } from '../table-ui.js';
@@ -40,7 +43,7 @@ export default {
     const bet = ui.betControl('horses', ctx);
     controls.append(bet.el);
     controls.append(html(`<div>
-      <div class="seg hr-type" role="tablist"><button class="on" data-t="win">🥇 Win</button><button data-t="place">🥈 Place (top 2)</button></div>
+      <div class="seg hr-type" role="tablist"><button class="on" data-t="win">Win</button><button data-t="place">Place (top 2)</button></div>
       <p class="muted" style="font-size:.82rem;margin:8px 0">Pick a horse on the odds board to bet. <b>Win</b> pays if your horse finishes 1st. <b>Place</b> pays smaller odds if it finishes 1st or 2nd. You can bet on several horses.</p>
       <div class="info-line">Your bets this race <b id="hr-mytotal">0</b></div>
       <div id="hr-myslips" class="hr-slips"></div></div>`));
@@ -63,7 +66,7 @@ export default {
     offs.push(phaseTimer(stage, S, (s, left) => {
       const sec = Math.ceil(left / 1000);
       if (s.phase === 'betting') return s.bets.length ? `Race ${s.round}: betting closes in ${sec}s` : `Race ${s.round}: place a bet to start the race (${sec}s)`;
-      if (s.phase === 'racing') return `Race ${s.round}: they're off! 🏇`;
+      if (s.phase === 'racing') return `Race ${s.round}: they're off!`;
       return `Race ${s.round} result · next race in ${sec}s`;
     }, { betting: 25000, racing: 17000, result: 7000 }));
 
@@ -73,7 +76,7 @@ export default {
       track.querySelectorAll('.hr-lane').forEach((x) => x.remove());
       lanes = s.horses.map((h) => {
         const lane = html(`<div class="hr-lane"><span class="hr-num" style="background:${h.color}">${h.n}</span>
-          <div class="hr-runner" style="--c:${h.color}"><span class="hr-horse">🏇</span><span class="hr-place" hidden></span></div></div>`);
+          <div class="hr-runner" style="--c:${h.color}"><span class="hr-horse">${horse(h.color, COATS[(h.n - 1) % COATS.length])}</span><span class="hr-place" hidden></span></div></div>`);
         track.append(lane);
         return lane;
       });
@@ -134,7 +137,7 @@ export default {
           const pts = s.script && s.script[i + 1];
           const p = pts ? progressAt(pts, f) : 0;
           const r = lane.querySelector('.hr-runner');
-          r.style.left = `calc((100% - 44px) * ${p.toFixed(4)})`;
+          r.style.left = `calc((100% - 74px) * ${p.toFixed(4)})`;
           r.classList.toggle('running', s.phase === 'racing' && p < 1);
         });
       }

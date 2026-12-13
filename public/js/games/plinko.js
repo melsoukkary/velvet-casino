@@ -36,7 +36,7 @@ export default {
       <p class="muted" style="font-size:.8rem">Click as fast as you like: extra balls wait in line and drop in order. Risk can be changed when no balls are in play. Space = drop.</p></div>`));
     stage.append(html(`<div style="width:100%;display:flex;flex-direction:column;align-items:center"><canvas class="plinko-canvas"></canvas><div class="pills" id="hist"></div></div>`));
 
-    const canvas = $('canvas', stage);
+    const canvas = $('canvas:not(.amb)', stage);
     const g = canvas.getContext('2d');
     const board = document.createElement('canvas');
     const bg = board.getContext('2d');
@@ -47,14 +47,18 @@ export default {
     const pegY = (row) => top + row * vs;
     const slotX = (i) => W / 2 + (i - ROWS / 2) * s;
     const slotY = () => top + ROWS * vs - vs * 0.15;
-    const colorFor = (m) => (m >= 10 ? '#f59e0b' : m >= 2 ? '#d97706' : m >= 1 ? '#a3213f' : '#6d1230');
+    const colorFor = (m) => (m >= 10 ? ['#fff0b8', '#f0ae2c', '#8f5a0c'] : m >= 2 ? ['#ffc27a', '#e2701f', '#7d3208'] : m >= 1 ? ['#f0758c', '#b8274a', '#5f0e24'] : ['#9c5270', '#6a1f3c', '#330a1c']);
 
     function drawSlot(c, i, m, bump) {
       const sw = s * 0.92, sh = Math.max(22, s * 0.7);
       const x = slotX(i) - sw / 2, y = slotY() + bump;
-      c.fillStyle = colorFor(m);
-      c.beginPath(); c.roundRect ? c.roundRect(x, y, sw, sh, 6) : c.rect(x, y, sw, sh); c.fill();
-      c.fillStyle = m >= 1 && m < 2 ? '#fff' : m >= 1 ? '#1a0f00' : '#f3dfd0';
+      const box = (yy, hh, fill) => { c.fillStyle = fill; c.beginPath(); c.roundRect ? c.roundRect(x, yy, sw, hh, 7) : c.rect(x, yy, sw, hh); c.fill(); };
+      const [hi, mid, lo] = colorFor(m);
+      // A lacquered key: dark side below, bright top edge, soft gradient face.
+      box(y + 4, sh, lo);
+      const face = c.createLinearGradient(0, y, 0, y + sh); face.addColorStop(0, hi); face.addColorStop(0.18, mid); face.addColorStop(1, mid);
+      box(y, sh, face);
+      c.fillStyle = m >= 2 ? '#2a1200' : '#fff';
       c.fillText(m + (s > 40 ? 'x' : ''), x + sw / 2, y + sh / 2);
     }
     function setFont(c) { c.font = `800 ${Math.max(9, s * 0.27)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; }
@@ -63,21 +67,28 @@ export default {
       board.width = canvas.width; board.height = canvas.height;
       bg.setTransform(dpr, 0, 0, dpr, 0, 0);
       bg.clearRect(0, 0, W, H);
-      bg.fillStyle = '#f3dfd0';
-      const pr = Math.max(2.5, s * 0.09);
-      bg.beginPath();
-      for (let r = 0; r < ROWS; r++) for (let k = 0; k < r + 3; k++) { bg.moveTo(pegX(r, k) + pr, pegY(r)); bg.arc(pegX(r, k), pegY(r), pr, 0, Math.PI * 2); }
-      bg.fill();
+      // Polished brass pegs, each with a shadow and a highlight.
+      const pr = Math.max(3, s * 0.115);
+      const peg = document.createElement('canvas'), ps = Math.ceil(pr * 4 * dpr);
+      peg.width = peg.height = ps;
+      const q = peg.getContext('2d'); q.setTransform(dpr, 0, 0, dpr, 0, 0);
+      q.fillStyle = 'rgba(0,0,0,.38)'; q.beginPath(); q.ellipse(pr * 2 + pr * 0.35, pr * 2 + pr * 0.85, pr * 1.05, pr * 0.8, 0.4, 0, Math.PI * 2); q.fill();
+      const pg = q.createRadialGradient(pr * 1.65, pr * 1.55, 0, pr * 2, pr * 2, pr); pg.addColorStop(0, '#ffffff'); pg.addColorStop(0.35, '#ffe9b8'); pg.addColorStop(0.75, '#d39b3c'); pg.addColorStop(1, '#7a4a10');
+      q.fillStyle = pg; q.beginPath(); q.arc(pr * 2, pr * 2, pr, 0, Math.PI * 2); q.fill();
+      for (let r = 0; r < ROWS; r++) for (let k = 0; k < r + 3; k++) bg.drawImage(peg, pegX(r, k) - pr * 2, pegY(r) - pr * 2, pr * 4, pr * 4);
       setFont(bg);
       TABLES[risk].forEach((m, i) => drawSlot(bg, i, m, 0));
       // Glowing ball sprite, rendered once.
-      br = Math.max(5, s * 0.2);
+      br = Math.max(6, s * 0.235);
       const size = Math.ceil((br + 10) * 2 * dpr);
       sprite.width = sprite.height = size;
       const sg = sprite.getContext('2d');
       sg.setTransform(dpr, 0, 0, dpr, 0, 0);
-      sg.shadowColor = '#ff4fa3'; sg.shadowBlur = 10; sg.fillStyle = '#ff4fa3';
+      sg.shadowColor = '#ffb84a'; sg.shadowBlur = 12; sg.fillStyle = '#ffc74f';
       sg.beginPath(); sg.arc(br + 10, br + 10, br, 0, Math.PI * 2); sg.fill();
+      sg.shadowBlur = 0;
+      const bb = sg.createRadialGradient(br * 0.62 + 10, br * 0.55 + 10, 0, br + 10, br + 10, br); bb.addColorStop(0, '#fffdf0'); bb.addColorStop(0.35, '#ffdf7e'); bb.addColorStop(0.8, '#d8912a'); bb.addColorStop(1, '#7d4a09');
+      sg.fillStyle = bb; sg.beginPath(); sg.arc(br + 10, br + 10, br, 0, Math.PI * 2); sg.fill();
     }
 
     function resize() {
@@ -114,14 +125,14 @@ export default {
           const k = (now - f) / 300;
           if (k >= 1) { flash.delete(i); continue; }
           const sw = s * 0.92, sh = Math.max(22, s * 0.7);
-          g.clearRect(slotX(i) - sw / 2 - 1, slotY() - 1, sw + 2, sh + 8);
+          g.clearRect(slotX(i) - sw / 2 - 1, slotY() - 1, sw + 2, sh + 14);
           drawSlot(g, i, TABLES[risk][i], 6 * (1 - k));
         }
       }
       for (let i = pegs.length - 1; i >= 0; i--) {
         const k = (now - pegs[i].t) / 380;
         if (k >= 1) { pegs.splice(i, 1); continue; }
-        g.globalAlpha = (1 - Math.max(0, k)) * 0.9; g.fillStyle = '#ff9fd0';
+        g.globalAlpha = (1 - Math.max(0, k)) * 0.9; g.fillStyle = '#ffe9a8';
         g.beginPath(); g.arc(pegs[i].x, pegs[i].y, Math.max(3, s * 0.1) * (1 + Math.max(0, k) * 1.6), 0, Math.PI * 2); g.fill();
       }
       g.globalAlpha = 1;
@@ -136,7 +147,7 @@ export default {
         if (i !== b.lastSeg) { b.lastSeg = i; if (i > 0 && i < b.pts.length - 1) { pegSound(now); pegs.push({ x: a[0], y: a[1] + s * 0.3, t: now }); } }
         if (!fx.reduced()) {
           b.trail.push(x, y); if (b.trail.length > 16) b.trail.splice(0, 2);
-          g.fillStyle = '#ff4fa3';
+          g.fillStyle = '#ffb84a';
           for (let j = 0; j < b.trail.length - 2; j += 2) { const q = (j + 2) / b.trail.length; g.globalAlpha = q * 0.3; g.beginPath(); g.arc(b.trail[j], b.trail[j + 1], br * q * 0.9, 0, Math.PI * 2); g.fill(); }
           g.globalAlpha = 1;
         }

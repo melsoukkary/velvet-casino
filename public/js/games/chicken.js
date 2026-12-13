@@ -2,9 +2,11 @@ import * as ui from '../ui.js';
 import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { sprite } from '../sprites.js';
 
 const LANE_W = 78;
-const CARS = ['🚗', '🚕', '🚙', '🚌', '🚓', '🚚', '🏎️', '🚐'];
+const CARS = Array.from({ length: 7 }, (_, i) => sprite('car' + i));
+const HEN = sprite('hen');
 
 export default {
   id: 'chicken', name: 'Chicken Dash', icon: '🐔', tag: 'CROSS & CASH',
@@ -50,8 +52,8 @@ export default {
           <div class="traffic" style="animation-duration:${dur}s;animation-delay:${delay}s">${CARS[Math.floor(Math.random() * CARS.length)]}</div>
           <div class="manhole">${mult(i).toFixed(2)}x</div></div>`));
       }
-      road.append(html(`<div class="curb finish"><span>🏁 SAFE</span></div>`));
-      road.append(html(`<div class="chicken" id="hen"><span>🐔</span></div>`));
+      road.append(html(`<div class="curb finish"><span>SAFE</span></div>`));
+      road.append(html(`<div class="chicken" id="hen"><span>${HEN}</span></div>`));
       placeHen(0, false);
       $$('#mode button', controls).forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
       $('#risk', controls).textContent = Math.round(MODES[mode].hit * 100) + '%';
@@ -117,7 +119,7 @@ export default {
         await sleep(260);
         sound.boom();
         $('#hen', road).classList.add('splat');
-        $('#hen span', road).textContent = '💥';
+        $('#hen span', road).innerHTML = sprite('blast');
         fx.explode($('#hen', road), 0.8);
         fx.pop($('#hen', road), { n: 22, kind: 'paper', colors: ['#ffffff', '#fef3c7', '#e5e7eb'], speed: 420, size: 5, gravity: 260, life: 1.6 });
         fx.replay(stage, 'shake', 500);
@@ -162,7 +164,7 @@ export default {
       if (res.state === 'cashed') {
         sound.cashout();
         $('#hen', road).classList.add('safe');
-        $('#hen span', road).textContent = res.lane === MODES[mode].lanes ? '🐔🎉' : '🐔💰';
+        fx.pop($('#hen', road), { n: res.lane === MODES[mode].lanes ? 26 : 14, kind: 'coin', speed: 620, size: 11, gravity: 1300, drag: 0.5, life: 1.3, angle: -Math.PI / 2, spread: 1.7, color: '#f5c542', r: 110 });
       }
       ui.showBanner(banner, res, ctx.cur, res.state === 'hit' ? `Hit in lane ${res.lane}` : `${res.lane} lanes crossed`);
       ctx.settle(res, { effects: res.state !== 'hit' });

@@ -30,7 +30,7 @@ export default {
       <div class="crash-box"><canvas></canvas><div class="crash-mult" id="mult">1.00x<small>Place a bet to launch</small></div></div>
       <div class="pills" id="hist"></div></div>`));
 
-    const graph = makeGraph($('canvas', stage), K);
+    const graph = makeGraph($('canvas:not(.amb)', stage), K);
     const multEl = $('#mult', stage);
     const big = multEl.firstChild; // text node with the number
     const small = $('small', multEl);

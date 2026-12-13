@@ -2,6 +2,7 @@ import * as ui from '../ui.js';
 import { $, $$, html, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { sprite, coin3d } from '../sprites.js';
 
 export default {
   id: 'coinflip', name: 'Coin Flip', icon: '🪙', tag: '1.96x',
@@ -17,12 +18,12 @@ export default {
     controls.append(bet.el);
     controls.append(html(`<div>
       <label class="field"><span>Choose a side</span></label>
-      <div class="side-pick"><button data-s="heads" class="on">👑 Heads</button><button data-s="tails">⭐ Tails</button></div>
+      <div class="side-pick"><button data-s="heads" class="on">${sprite('coinH')} Heads</button><button data-s="tails">${sprite('coinT')} Tails</button></div>
       <div class="info-line">Multiplier <b>1.96x</b></div>
       <div class="info-line" style="margin-bottom:14px">Payout on win <b id="pay"></b></div>
       <button class="btn btn-primary btn-block" id="flip">Flip Coin</button></div>`));
     stage.append(html(`<div style="display:flex;flex-direction:column;align-items:center">
-      <div class="coin-scene"><div class="coin3d" id="coin"><div class="face heads">👑</div><div class="face tails">⭐</div></div></div>
+      <div class="coin-scene"><div class="coin3d" id="coin">${coin3d}</div></div>
       <div class="muted" id="streak">Win streak: 0</div>
       <div class="pills" id="hist"></div></div>`));
 
@@ -51,7 +52,7 @@ export default {
       fx.pop(coin, { n: 20, speed: 330, color: '#f5c542', angle: -Math.PI / 2, spread: 3.4 });
       streak = res.win ? streak + 1 : 0;
       $('#streak', stage).textContent = `Win streak: ${streak}${streak >= 3 ? ' 🔥' : ''}`;
-      ui.pill($('#hist', stage), res.result === 'heads' ? '👑' : '⭐', res.win ? 'g' : 'r', 16);
+      ui.pill($('#hist', stage), sprite(res.result === 'heads' ? 'coinH' : 'coinT'), res.win ? 'g' : 'r', 16);
       ui.showBanner(banner, res, ctx.cur, res.result.toUpperCase());
       ctx.settle(res);
       busy = false;

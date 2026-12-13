@@ -31,7 +31,7 @@ export default {
     const go = $('#go', controls);
     const autoIn = $('#auto', controls);
     const multEl = $('#mult', stage);
-    const graph = makeGraph($('canvas', stage), K);
+    const graph = makeGraph($('canvas:not(.amb)', stage), K);
     const S = () => liveState.crash;
     const myBet = () => (S() && S().bets ? S().bets.find((b) => b.username === me) : null);
 

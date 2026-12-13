@@ -17,7 +17,7 @@ export default {
 
     controls.append(html(`<div>
       <label class="field"><span>Chip value</span></label>
-      <div class="chip-select">${CHIPS.map(([v, c]) => `<button data-v="${v}" style="background:${c}" class="${v === chip ? 'on' : ''}">${v >= 1000 ? v / 1000 + 'K' : v}</button>`).join('')}</div>
+      <div class="chip-select">${CHIPS.map(([v, c]) => `<button data-v="${v}" style="--c:${c}" class="${v === chip ? 'on' : ''}"><b>${v >= 1000 ? v / 1000 + 'K' : v}</b></button>`).join('')}</div>
       <div class="info-line">Total bet <b id="total">0</b></div>
       <div class="row" style="margin:12px 0"><button class="btn btn-sm grow" id="clear">✕ Clear</button><button class="btn btn-sm grow" id="rebet">⟳ Rebet</button></div>
       <button class="btn btn-primary btn-block" id="deal">DEAL</button>

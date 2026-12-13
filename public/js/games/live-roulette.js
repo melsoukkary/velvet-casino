@@ -2,14 +2,14 @@ import * as ui from '../ui.js';
 import { $, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import { live, liveState } from '../live.js';
-import { boardHtml, wheelHtml, makeWheel, chipSelector, chipLabel, color } from '../roulette-ui.js';
+import { boardHtml, wheelHtml, makeWheel, chipSelector, chipLabel, chipColor, color } from '../roulette-ui.js';
 import { attachEmotes } from '../emotes.js';
 
 export default {
   id: 'liveroulette', name: 'Live Roulette', icon: '🌐', tag: 'MULTIPLAYER', live: true,
   desc: 'A shared European table. Place chips before the timer runs out.',
   mount(view, ctx) {
-    const { controls, stage, banner } = ui.gameShell(view, this);
+    const { controls, stage, banner } = ui.gameShell(view, this, { felt: true });
     const me = ctx.me().username;
     let alive = true;
     let busy = false;
@@ -47,7 +47,7 @@ export default {
       for (const [k, a] of sums) {
         const cell = board.querySelector(`[data-k="${k}"]`);
         // Chips that were already there don't pop in again.
-        if (cell) cell.append(html(`<span class="chip-on ${pending.has(k) ? 'pending' : ''} ${shown.get(k) === a ? 'still' : ''}">${chipLabel(a)}</span>`));
+        if (cell) cell.append(html(`<span class="chip-on ${pending.has(k) ? 'pending' : ''} ${shown.get(k) === a ? 'still' : ''}" style="--c:${chipColor(a)}"><b>${chipLabel(a)}</b></span>`));
       }
       shown = sums;
       $('#pend', controls).textContent = fmt(pendingTotal()) + ' ' + ctx.cur;

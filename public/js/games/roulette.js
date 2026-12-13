@@ -8,7 +8,7 @@ export default {
   id: 'roulette', name: 'Roulette', icon: '🎡', tag: 'EUROPEAN',
   desc: 'Single-zero European wheel. Bet numbers, colours, dozens and more.',
   mount(view, ctx) {
-    const { controls, stage, banner } = ui.gameShell(view, this);
+    const { controls, stage, banner } = ui.gameShell(view, this, { felt: true });
     let lastBets = null;
     let busy = false;
 

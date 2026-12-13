@@ -2,6 +2,7 @@ import * as ui from '../ui.js';
 import { $, $$, html, esc, fmt } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
+import { coin3d, sprite } from '../sprites.js';
 import { live, liveState } from '../live.js';
 import { attachEmotes } from '../emotes.js';
 
@@ -20,7 +21,7 @@ export default {
     controls.append(bet.el);
     controls.append(html(`<div>
       <label class="field"><span>Your side</span></label>
-      <div class="side-pick"><button data-s="heads" class="on">👑 Heads</button><button data-s="tails">⭐ Tails</button></div>
+      <div class="side-pick"><button data-s="heads" class="on">${sprite('coinH')} Heads</button><button data-s="tails">${sprite('coinT')} Tails</button></div>
       <button class="btn btn-primary btn-block" id="create">CREATE OPEN DUEL</button>
       <a class="btn btn-purple btn-block" href="#/friends" style="margin-top:8px">👥 Challenge a friend</a>
       <p class="muted" style="font-size:.8rem">Your bet is held until someone joins. The winner gets 1.96× their bet (the pot minus 2%).
@@ -28,7 +29,7 @@ export default {
     stage.append(html(`<div style="width:100%">
       <div class="duel-arena" id="arena">
         <div class="duelist" id="dl"><div class="av">❔</div><b>—</b><small></small></div>
-        <div class="coin-scene" style="margin:0"><div class="coin3d small" id="coin"><div class="face heads">👑</div><div class="face tails">⭐</div></div></div>
+        <div class="coin-scene" style="margin:0"><div class="coin3d small" id="coin">${coin3d}</div></div>
         <div class="duelist" id="dr"><div class="av">❔</div><b>—</b><small></small></div>
       </div>
       <div class="section-title" style="margin-top:6px"><h3 style="margin:0">Open duels</h3><span class="muted" id="count"></span></div>
