@@ -3,7 +3,7 @@ import { $, $$, html, fmt, sleep } from '../ui.js';
 import { sound } from '../sound.js';
 import * as fx from '../fx.js';
 
-const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#111827'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626']];
+const CHIPS = [[10, '#2563eb'], [50, '#16a34a'], [100, '#111827'], [500, '#7c3aed'], [1000, '#ca8a04'], [5000, '#dc2626'], [50000, '#0e7490'], [500000, '#be185d']];
 
 export default {
   id: 'baccarat', name: 'Baccarat', icon: '👑', tag: 'CLASSIC',
