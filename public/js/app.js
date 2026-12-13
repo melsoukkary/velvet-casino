@@ -680,12 +680,12 @@ async function renderProfile(root, tab = 'stats') {
     <div class="panel profile-head">
       <div class="big-avatar ${ui.frameClass(u.cosmetics?.frame)}">${esc(u.avatar)}</div>
       <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
-        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · 🔥 ${u.daily.streak}-day streak${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
+        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · ${ui.glyph('🔥')} ${u.daily.streak}-day streak${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
       <div class="balance" style="min-width:auto"><span class="coin">${esc(cfg.currencyShort)}</span><span class="amount">${fmt(u.balance)}</span></div>
     </div>
     <div class="tabs" style="margin-top:16px">
-      ${[['stats', '📊 Statistics'], ['achievements', '🏅 Achievements'], ['history', '🕘 History'], ['settings', '⚙️ Settings']]
-        .map(([k, v]) => `<button class="btn btn-sm ${k === tab ? 'btn-primary' : ''}" data-tab="${k}">${v}</button>`).join('')}
+      ${[['stats', 'chart', 'Statistics'], ['achievements', 'medal', 'Achievements'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']]
+        .map(([k, ic, v]) => `<button class="btn btn-sm ${k === tab ? 'btn-primary' : ''}" data-tab="${k}"><span class="glyph">${icon(ic)}</span>${v}</button>`).join('')}
     </div>
     <div class="tab-body"></div></div>`);
   root.append(el);
@@ -738,7 +738,7 @@ async function renderProfile(root, tab = 'stats') {
       <div class="panel"><h3>Avatar</h3><div class="avatar-pick">${[...cfg.avatars, ...(cfg.shop || []).filter((i) => i.slot === 'avatar' && (u.cosmetics?.owned || []).includes(i.id)).map((i) => i.value)]
         .map((a) => `<button class="${a === u.avatar ? 'on' : ''}" data-a="${a}">${a}</button>`).join('')}</div>
         <p class="muted" style="font-size:.85rem">Want rarer avatars, frames or a colored name? <a href="#/shop">Visit the shop</a>.</p>
-        <h3 style="margin-top:22px">Sound</h3><div class="seg" id="snd"><button data-v="on" class="${sound.enabled ? 'on' : ''}">🔊 On</button><button data-v="off" class="${sound.enabled ? '' : 'on'}">🔇 Off</button></div>
+        <h3 style="margin-top:22px">Sound</h3><div class="seg" id="snd"><button data-v="on" class="${sound.enabled ? 'on' : ''}">On</button><button data-v="off" class="${sound.enabled ? '' : 'on'}">Off</button></div>
         <h3 style="margin-top:22px">Break reminders</h3><p class="muted" style="margin-top:0">Get a reminder showing your play time and session result.</p>
         <div class="seg" id="rem">${[[0, 'Off'], [15, '15 min'], [30, '30 min'], [60, '60 min']].map(([v, l]) => `<button data-v="${v}" class="${rem === v ? 'on' : ''}">${l}</button>`).join('')}</div>
         <p class="muted" style="font-size:.85rem">This session: ${Math.round((Date.now() - session.start) / 60000)} min played · result ${fmtSigned(session.net)} ${esc(cfg.currencyShort)}</p>
@@ -924,7 +924,7 @@ async function boot() {
   }
   window.addEventListener('hashchange', navigate);
   render();
-  if (state.user?.daily.available) setTimeout(() => ui.toast('Your daily reward is ready! Tap 🎁 to claim.', { icon: '🎁', type: 'gold', ms: 5000 }), 800);
+  if (state.user?.daily.available) setTimeout(() => ui.toast(`Your daily reward is ready! Tap ${ui.glyph('🎁')} to claim.`, { icon: '🎁', type: 'gold', ms: 5000 }), 800);
 }
 
 boot();

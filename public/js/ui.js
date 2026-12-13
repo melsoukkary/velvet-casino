@@ -31,9 +31,20 @@ export function html(str) {
   return t.content.firstElementChild;
 }
 
+// Drawn icons in place of emoji in messages and dialogs. Anything not listed (a player's avatar,
+// an achievement badge) is shown as it is.
+const coinGlyph = '<img src="/vb.svg" alt="">';
+const GLYPHS = {
+  '🪙': () => coinGlyph, '💰': () => coinGlyph, '💸': () => coinGlyph, '🎁': () => icon('gift'), '⭐': () => icon('rewards'), '✨': () => icon('motion'), '🎉': () => icon('motion'),
+  '✅': () => icon('check'), '⚠️': () => icon('warn'), '⏰': () => icon('clock'), '⏳': () => icon('clock'), '↩️': () => icon('undo'), '👥': () => icon('friends'), '📨': () => icon('mail'),
+  '🔒': () => icon('lock'), '⛔': () => icon('ban'), '🛍️': () => icon('shop'), '🔥': () => icon('flame'), '🎡': () => art('wheel'), '⚔️': () => art('duel'), '🏟️': () => art('sports'), '🎯': () => art('limbo'),
+};
+const GLYPH_TONE = { '✅': 'ok', '⚠️': 'warn', '⛔': 'stop' };
+export const glyph = (e) => (GLYPHS[e] ? `<span class="glyph ${GLYPH_TONE[e] || ''}" aria-hidden="true">${GLYPHS[e]()}</span>` : e);
+
 // --------------------------------- Toasts ------------------------------------
-export function toast(msg, { icon = 'ℹ️', type = '', ms = 3500 } = {}) {
-  const el = html(`<div class="toast ${type}"><span class="ti">${icon}</span><div>${msg}</div></div>`);
+export function toast(msg, { icon: mark = 'ℹ️', type = '', ms = 3500 } = {}) {
+  const el = html(`<div class="toast ${type}"><span class="ti">${glyph(mark)}</span><div>${msg}</div></div>`);
   $('#toasts').append(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, ms);
 }
@@ -41,12 +52,12 @@ export const toastError = (e) => toast(esc(e.message || e), { icon: '⚠️', ty
 
 // --------------------------------- Modal -------------------------------------
 // `collect(box)` (optional) reads form values: the promise then resolves to { value, data }.
-export function modal({ icon = '', title = '', body = '', buttons = [{ label: 'OK', cls: 'btn-primary' }], dismissable = true, onOpen = null, collect = null }) {
+export function modal({ icon: mark = '', title = '', body = '', buttons = [{ label: 'OK', cls: 'btn-primary' }], dismissable = true, onOpen = null, collect = null }) {
   return new Promise((resolve) => {
     const root = $('#modal-root');
     const el = html(`<div class="modal-backdrop"><div class="modal panel" role="dialog" aria-modal="true">
-      ${icon ? `<div class="big">${icon}</div>` : ''}<h2>${title}</h2><div>${body}</div><div class="actions"></div></div></div>`);
-    const close = (v) => { const data = collect ? collect(el) : undefined; el.remove(); resolve(collect ? { value: v, data } : v); };
+      ${mark ? `<div class="big">${glyph(mark)}</div>` : ''}<h2>${title}</h2><div>${body}</div><div class="actions"></div></div></div>`);
+    const close = (v) => { const data = collect ? collect(el) : undefined; if (fx.reduced()) el.remove(); else { el.classList.add('out'); setTimeout(() => el.remove(), 190); } resolve(collect ? { value: v, data } : v); };
     if (onOpen) setTimeout(() => onOpen(el));
     buttons.forEach((b, i) => {
       const btn = html(`<button class="btn ${b.cls || ''}">${b.label}</button>`);
@@ -69,7 +80,7 @@ export function gameShell(container, game, { felt = false } = {}) {
     </div>
     <div class="game-layout">
       <aside class="panel controls"></aside>
-      <section class="stage ${felt ? 'felt' : ''}" data-game="${game.id}" style="${artColors(game.id)}"><div class="result-banner"></div></section>
+      <section class="stage ${felt ? 'felt' : ''}" data-game="${game.id}" style="${artColors(game.id)}"><div class="result-banner"></div><i class="lamp" aria-hidden="true"></i></section>
     </div></div>`);
   container.append(el);
   if (!['fish', 'penalty', 'sports'].includes(game.id)) fx.ambience($('.stage', el), felt ? '#ffe9b0' : '#ffcf80');

@@ -33,7 +33,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   const bonusCard = (scope, list, bonus) => {
     const all = list.every((t) => t.claimed);
     return `<div class="task bonus ${bonus.claimed ? 'claimed' : all ? 'ready' : ''}">
-      <div class="task-top"><b>🎁 ${scope === 'daily' ? 'Daily' : 'Weekly'} bonus: finish all three</b><span class="gold">+${fmt(bonus.amount)} ${esc(cur)}</span></div>
+      <div class="task-top"><b>${ui.glyph('🎁')} ${scope === 'daily' ? 'Daily' : 'Weekly'} bonus: finish all three</b><span class="gold">+${fmt(bonus.amount)} ${esc(cur)}</span></div>
       <div class="task-bottom"><span class="muted">${list.filter((t) => t.claimed).length}/3 claimed</span>
         ${bonus.claimed ? '<span class="win">✔ Claimed</span>' : `<button class="btn btn-sm ${all ? 'btn-primary' : ''}" data-scope="${scope}" data-i="bonus" ${all ? '' : 'disabled'}>Claim bonus</button>`}</div></div>`;
   };
@@ -65,7 +65,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       </div>
       <div class="panel login-card">
         <h3 style="margin:0 0 6px">Daily login</h3>
-        <div class="muted" style="font-size:.85rem">🔥 ${u.daily.streak}-day streak</div>
+        <div class="muted" style="font-size:.85rem">${ui.glyph('🔥')} ${u.daily.streak}-day streak</div>
         <div id="login-slot" style="margin-top:10px"></div>
       </div>
     </div>
