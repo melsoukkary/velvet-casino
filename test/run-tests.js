@@ -95,6 +95,67 @@ function rtp(game, action, body, n) {
     D('blackjack', 'deal', { bet: 37 }, (u, r, k) => tryAll(u, 'blackjack', k % 2 ? [['stand', {}]] : [['split', {}], ['double', {}], ['stand', {}]]));
   });
 
+  await test("owner's always-win switch: every solo round wins, and only for momoney", () => {
+    const H = (...a) => engine.handle(...a);
+    const owner = () => Object.assign(fakeUser(1e9), { username: 'MoMoney', alwaysWin: true });
+    const W = (label, game, start, body, next, rounds = 300) => {
+      const u = owner();
+      for (let i = 0; i < rounds; i++) {
+        const before = u.balance;
+        let r = H(u, game, start, typeof body === 'function' ? body(i) : body);
+        for (let k = 0; k < 60 && !r.done; k++) r = next(u, r, k);
+        assert.ok(r.done, label + ' round ended');
+        assert.ok(u.balance > before, `${label}: round ${i} lost (${before} -> ${u.balance})`);
+      }
+    };
+    W('dice', 'dice', 'roll', (i) => ({ bet: 100, target: 2 + (i % 96), mode: i % 2 ? 'over' : 'under' }));
+    W('dice 98 over', 'dice', 'roll', { bet: 100, target: 98, mode: 'over' });
+    W('coinflip', 'coinflip', 'flip', (i) => ({ bet: 100, side: i % 2 ? 'heads' : 'tails' }));
+    W('roulette straight', 'roulette', 'spin', (i) => ({ bets: [{ type: 'straight', value: i % 37, amount: 100 }] }));
+    W('roulette mixed', 'roulette', 'spin', { bets: [{ type: 'red', amount: 100 }, { type: 'dozen', value: 3, amount: 50 }] });
+    W('keno 1', 'keno', 'play', (i) => ({ bet: 100, picks: [1 + (i % 40)] }));
+    W('keno 10', 'keno', 'play', { bet: 100, picks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+    W('limbo', 'limbo', 'play', (i) => ({ bet: 100, target: [1.01, 2, 50, 1000, 1000000][i % 5] }));
+    for (const risk of ['low', 'medium', 'high']) W('wheel ' + risk, 'wheel', 'spin', { bet: 100, risk });
+    W('slots', 'slots', 'spin', { bet: 100 });
+    for (const risk of ['low', 'medium', 'high']) W('plinko ' + risk, 'plinko', 'drop', { bet: 100, risk });
+    W('scratch', 'scratch', 'buy', { bet: 100 });
+    W('baccarat', 'baccarat', 'deal', (i) => [{ player: 100 }, { banker: 100 }, { tie: 100 }][i % 3]);
+    W('dragon tiger', 'dragontiger', 'deal', (i) => [{ dragon: 100 }, { tiger: 100 }, { tie: 100 }][i % 3]);
+    W('mines 24', 'mines', 'start', { bet: 100, mines: 24 }, (u) => H(u, 'mines', 'reveal', { tile: [...Array(25).keys()].find((t) => !u.active.mines.revealed.includes(t)) }));
+    W('mines 3', 'mines', 'start', { bet: 100, mines: 3 }, (u, r, k) => (k < 10 ? H(u, 'mines', 'reveal', { tile: k }) : H(u, 'mines', 'cashout', {})));
+    W('tower hard', 'tower', 'start', { bet: 100, mode: 'hard' }, (u) => H(u, 'tower', 'pick', { col: 0 }));
+    W('chicken', 'chicken', 'start', { bet: 100, mode: 'daredevil' }, (u) => H(u, 'chicken', 'step', {}));
+    W('pump', 'pump', 'start', { bet: 100, risk: 'extreme' }, (u) => H(u, 'pump', 'pump', {}));
+    W('penalty', 'penalty', 'start', { bet: 100, mode: 'legend' }, (u) => H(u, 'penalty', 'kick', { zone: 2 }));
+    W('fish', 'fish', 'start', { bet: 100 }, (u) => H(u, 'fish', 'shoot', { fish: 'kraken' }), 50);
+    W('hilo', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k < 5 ? H(u, 'hilo', 'guess', { dir: r.card.r > 7 ? 'higher' : 'lower' }) : H(u, 'hilo', 'cashout', {})));
+    W('hilo against the odds', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k < 3 ? H(u, 'hilo', 'guess', { dir: 'higher' }) : H(u, 'hilo', 'cashout', {})));
+    W('poker hold all', 'poker', 'deal', { bet: 100 }, (u) => H(u, 'poker', 'draw', { holds: [true, true, true, true, true] }));
+    W('poker hold none', 'poker', 'deal', { bet: 100 }, (u) => H(u, 'poker', 'draw', { holds: [] }));
+    const tryAll = (u, game, list) => { for (const [a, b] of list) { try { return H(u, game, a, b); } catch { /* not allowed now */ } } throw new Error(game + ' stuck'); };
+    W('blackjack stand', 'blackjack', 'deal', { bet: 100 }, (u) => H(u, 'blackjack', 'stand', {}), 500);
+    W('blackjack hit to 21', 'blackjack', 'deal', { bet: 100 }, (u) => H(u, 'blackjack', 'hit', {}), 500);
+    W('blackjack split/double', 'blackjack', 'deal', { bet: 100 }, (u, r, k) => tryAll(u, 'blackjack', k % 2 ? [['hit', {}]] : [['split', {}], ['double', {}], ['stand', {}]]), 500);
+    const realNow = Date.now; let skip = 0;
+    Date.now = () => realNow() + skip;
+    try {
+      W('crash never cashed', 'crash', 'start', { bet: 100 }, (u) => { skip += 1e9; return H(u, 'crash', 'status', {}); });
+      W('crash high auto', 'crash', 'start', { bet: 100, autoCashout: 5000 }, (u) => { skip += 1e9; return H(u, 'crash', 'status', {}); }, 50);
+      W('crash quick cash-out', 'crash', 'start', { bet: 100 }, (u) => { skip += 1000; return H(u, 'crash', 'cashout', {}); });
+    } finally { Date.now = realNow; }
+    // Anyone else with the flag set plays normal games.
+    const other = Object.assign(fakeUser(1e9), { username: 'someone', alwaysWin: true });
+    let losses = 0;
+    for (let i = 0; i < 200; i++) if (!H(other, 'coinflip', 'flip', { bet: 100, side: 'heads' }).win) losses++;
+    assert.ok(losses > 50, 'other accounts are not affected');
+    // Switch off: normal games for the owner too.
+    const off = Object.assign(owner(), { alwaysWin: false });
+    losses = 0;
+    for (let i = 0; i < 200; i++) if (!H(off, 'coinflip', 'flip', { bet: 100, side: 'heads' }).win) losses++;
+    assert.ok(losses > 50, 'switch off plays fair');
+  });
+
   console.log('RTP simulations (house edge sanity checks)');
   await test('dice ≈ 99%', () => { const r = rtp('dice', 'roll', { bet: 100, target: 50, mode: 'over' }, 200000); assert.ok(r > 0.97 && r < 1.01, r); });
   await test('coinflip ≈ 98%', () => { const r = rtp('coinflip', 'flip', { bet: 100, side: 'heads' }, 200000); assert.ok(r > 0.96 && r < 1.0, r); });
@@ -967,8 +1028,7 @@ function rtp(game, action, body, n) {
       const big = await call('POST', '/api/gift', { username: 'player_b', amount: half });
       assert.strictEqual(big.status, 200, 'no cap: ' + JSON.stringify(big.data));
       assert.strictEqual(big.data.user.gifts.sentToday, 250 + half);
-      const j = (await call('GET', '/api/jackpot')).data;
-      assert.ok(j.pool >= 25000 && Array.isArray(j.wins), 'jackpot pool ' + j.pool);
+      assert.strictEqual((await call('GET', '/api/jackpot')).status, 404, 'the Progressive Jackpot is gone');
       const w = await call('POST', '/api/bonus-wheel');
       assert.strictEqual(w.status, 200, JSON.stringify(w.data));
       assert.ok(w.data.prize >= 250 && w.data.user.bonusWheel.available === false);
@@ -976,6 +1036,37 @@ function rtp(game, action, body, n) {
       const t = (await call('GET', '/api/tasks')).data;
       const quick = t.quick || (t.tasks && t.tasks.quick);
       assert.ok(Array.isArray(quick) && quick.length === 3, 'three quick quests');
+    });
+    await test('Crash checks and cash-outs never hit "Too many requests"', async () => {
+      const start = await call('POST', '/api/game/crash/start', { bet: 10 });
+      assert.strictEqual(start.status, 200, JSON.stringify(start.data));
+      // 15 seconds of checking at 4 a second, sent as fast as possible.
+      for (let i = 0; i < 60; i++) {
+        const r = await call('POST', '/api/game/crash/status');
+        assert.strictEqual(r.status, 200, `check ${i}: ${JSON.stringify(r.data)}`);
+      }
+      if (start.data.state === 'running') {
+        const c = await call('POST', '/api/game/crash/cashout');
+        assert.ok(c.status === 200 || /No round/.test(c.data.error), JSON.stringify(c.data));
+      }
+    });
+    await test("always-win switch: hidden from other accounts, works for momoney", async () => {
+      // tester_1 is an admin but not momoney: no switch.
+      assert.strictEqual((await call('POST', '/api/prefs/coin', { on: true })).status, 404);
+      assert.ok(!('alwaysWin' in (await call('GET', '/api/me')).data.user));
+      const keep = cookie;
+      cookie = '';
+      const reg = await call('POST', '/api/register', { username: 'momoney', password: 'password123', birthYear: 2000, acceptTerms: true });
+      assert.strictEqual(reg.status, 200, JSON.stringify(reg.data));
+      assert.strictEqual(reg.data.user.alwaysWin, false);
+      assert.strictEqual((await call('POST', '/api/prefs/coin', { on: true })).data.on, true);
+      assert.strictEqual((await call('GET', '/api/me')).data.user.alwaysWin, true);
+      for (let i = 0; i < 25; i++) {
+        const r = await call('POST', '/api/game/coinflip/flip', { bet: 10, side: 'heads' });
+        assert.ok(r.data.win, 'flip ' + i);
+      }
+      assert.strictEqual((await call('POST', '/api/prefs/coin', { on: false })).data.on, false);
+      cookie = keep;
     });
     await test('poker room, horse racing and sportsbook over HTTP', async () => {
       const list = (await call('POST', '/api/live/poker/list')).data;
