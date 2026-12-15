@@ -28,6 +28,22 @@ function newDeck(decks = 1) {
   return shuffle(d);
 }
 
+// The owner's private "always win" switch. Only the account named here can have it on
+// (server.js lets only that account change it). Live multiplayer games never look at it.
+const LUCK_USER = 'momoney';
+const lucky = (u) => u.alwaysWin === true && String(u.username || '').toLowerCase() === LUCK_USER;
+// Re-runs a random outcome until score(outcome) > 0 (a win); keeps the best one if none is found.
+function bestOf(make, score, tries = 5000) {
+  let best = null, bestScore = -Infinity;
+  for (let i = 0; i < tries; i++) {
+    const o = make();
+    const sc = score(o);
+    if (sc > 0) return o;
+    if (sc > bestScore) { bestScore = sc; best = o; }
+  }
+  return best;
+}
+
 const int = (v) => (typeof v === 'number' || typeof v === 'string') && /^\d+$/.test(String(v)) ? Number(v) : NaN;
 const round2 = (n) => Math.floor(n * 100) / 100;
 
@@ -326,8 +342,10 @@ function createEngine(cfg, achievements, hooks = {}) {
       const chance = mode === 'under' ? target : 100 - target;
       const mult = Math.floor((99 / chance) * 10000) / 10000;
       const bet = takeBet(u, b.bet);
-      const roll = rInt(10000) / 100; // 0.00 .. 99.99
-      const win = mode === 'under' ? roll < target : roll >= target;
+      const wins = (r) => (mode === 'under' ? r < target : r >= target);
+      const rollOnce = () => rInt(10000) / 100; // 0.00 .. 99.99
+      const roll = lucky(u) ? bestOf(rollOnce, (r) => (wins(r) ? 1 : -1)) : rollOnce();
+      const win = wins(roll);
       return { roll, win, ...finish(u, 'dice', bet, win ? bet * mult : 0, `${mode} ${target} → ${roll.toFixed(2)}`) };
     },
   };
@@ -337,7 +355,7 @@ function createEngine(cfg, achievements, hooks = {}) {
     flip(u, b) {
       const side = b.side === 'tails' ? 'tails' : 'heads';
       const bet = takeBet(u, b.bet);
-      const result = rInt(2) ? 'heads' : 'tails';
+      const result = lucky(u) ? side : rInt(2) ? 'heads' : 'tails';
       const win = result === side;
       u.stats.coinStreak = win ? (u.stats.coinStreak || 0) + 1 : 0;
       return { result, win, ...finish(u, 'coinflip', bet, win ? bet * 1.96 : 0, `${side} → ${result}`, { coinStreak: u.stats.coinStreak }) };
@@ -350,7 +368,13 @@ function createEngine(cfg, achievements, hooks = {}) {
       const bets = rouletteValidate(b.bets);
       const total = bets.reduce((a, x) => a + x.amount, 0);
       const bet = takeBet(u, total);
-      const n = rInt(37);
+      let n = rInt(37);
+      if (lucky(u)) { // a random number among those that pay more than the stake (or the best one)
+        const pay = (x) => rouletteEval(bets, x).payout;
+        const all = [...Array(37).keys()];
+        const good = all.filter((x) => pay(x) > bet);
+        n = good.length ? good[rInt(good.length)] : all.reduce((a, x) => (pay(x) > pay(a) ? x : a), n);
+      }
       const color = rouletteColor(n);
       const { payout, straightHit } = rouletteEval(bets, n);
       return { number: n, color, ...finish(u, 'roulette', bet, payout, `${n} ${color}`, { straightHit }) };
@@ -366,8 +390,10 @@ function createEngine(cfg, achievements, hooks = {}) {
         throw new GameError('Pick between 1 and 10 different numbers from 1 to 40.');
       }
       const bet = takeBet(u, b.bet);
-      const drawn = shuffle([...Array(40).keys()].map((i) => i + 1)).slice(0, 10);
-      const hits = picks.filter((n) => drawn.includes(n)).length;
+      const drawOnce = () => shuffle([...Array(40).keys()].map((i) => i + 1)).slice(0, 10);
+      const hitsIn = (d) => picks.filter((n) => d.includes(n)).length;
+      const drawn = lucky(u) ? bestOf(drawOnce, (d) => (KENO[picks.length][hitsIn(d)] || 0) - 1) : drawOnce();
+      const hits = hitsIn(drawn);
       const mult = KENO[picks.length][hits] || 0;
       return { drawn, hits, multiplier: mult, ...finish(u, 'keno', bet, bet * mult, `${hits}/${picks.length} hits`) };
     },
@@ -379,7 +405,11 @@ function createEngine(cfg, achievements, hooks = {}) {
       const target = round2(Number(b.target));
       if (!(target >= 1.01 && target <= 1000000)) throw new GameError('Target must be between 1.01x and 1,000,000x.');
       const bet = takeBet(u, b.bet);
-      const result = crashPoint();
+      let result = crashPoint();
+      if (lucky(u)) {
+        result = bestOf(crashPoint, (r) => (r >= target ? 1 : -1), 500);
+        if (result < target) result = target; // very high targets: land right on it
+      }
       const win = result >= target;
       return { result, win, ...finish(u, 'limbo', bet, win ? bet * target : 0, `target ${target}x → ${result}x`) };
     },
@@ -390,7 +420,8 @@ function createEngine(cfg, achievements, hooks = {}) {
     spin(u, b) {
       const risk = WHEEL[b.risk] ? b.risk : 'medium';
       const bet = takeBet(u, b.bet);
-      const segment = rInt(WHEEL[risk].length);
+      const winning = WHEEL[risk].map((m, i) => (m > 1 ? i : -1)).filter((i) => i >= 0);
+      const segment = lucky(u) ? winning[rInt(winning.length)] : rInt(WHEEL[risk].length);
       const mult = WHEEL[risk][segment];
       return { segment, multiplier: mult, ...finish(u, 'wheel', bet, bet * mult, `${risk} → ${mult}x`) };
     },
@@ -419,7 +450,9 @@ function createEngine(cfg, achievements, hooks = {}) {
       if (!s) throw new GameError('Start a round first.');
       const dir = b.dir === 'lower' ? 'lower' : b.dir === 'skip' ? 'skip' : 'higher';
       const prev = s.card;
-      const next = drawCard();
+      const next = lucky(u) && dir !== 'skip'
+        ? bestOf(drawCard, (c) => ((dir === 'higher' ? c.r >= prev.r : c.r <= prev.r) ? 1 : -1))
+        : drawCard();
       s.history.push({ card: prev, dir });
       if (s.history.length > 30) s.history.shift();
       s.card = next;
@@ -473,6 +506,10 @@ function createEngine(cfg, achievements, hooks = {}) {
       const col = int(b.col);
       if (!(col >= 0 && col < TOWER[s.mode].tiles)) throw new GameError('Invalid tile.');
       const level = s.picks.length;
+      if (lucky(u) && s.bombs[level].includes(col)) {
+        const { tiles, bombs } = TOWER[s.mode];
+        s.bombs[level] = shuffle([...Array(tiles).keys()].filter((c) => c !== col)).slice(0, bombs);
+      }
       s.picks.push(col);
       if (s.bombs[level].includes(col)) {
         delete u.active.tower;
@@ -507,7 +544,7 @@ function createEngine(cfg, achievements, hooks = {}) {
     step(u) {
       const s = u.active.chicken;
       if (!s) throw new GameError('Start a run first.');
-      if (rInt(10000) < CHICKEN[s.mode].hit * 10000) {
+      if (!lucky(u) && rInt(10000) < CHICKEN[s.mode].hit * 10000) {
         delete u.active.chicken;
         return { state: 'hit', lane: s.lane + 1, ...finish(u, 'chicken', s.bet, 0, `${s.mode}, hit in lane ${s.lane + 1}`) };
       }
@@ -542,6 +579,10 @@ function createEngine(cfg, achievements, hooks = {}) {
     pump(u) {
       const s = u.active.pump;
       if (!s) throw new GameError('Start a balloon first.');
+      if (lucky(u) && s.slots[s.pumps]) { // swap the pop with a safe slot further on
+        const j = s.slots.findIndex((x, i) => i > s.pumps && !x);
+        if (j > 0) [s.slots[s.pumps], s.slots[j]] = [s.slots[j], s.slots[s.pumps]];
+      }
       if (s.slots[s.pumps]) {
         delete u.active.pump;
         return { state: 'popped', pumps: s.pumps + 1, ...finish(u, 'pump', s.bet, 0, `${s.risk}, popped on pump ${s.pumps + 1}`) };
@@ -563,9 +604,12 @@ function createEngine(cfg, achievements, hooks = {}) {
   H.scratch = {
     buy(u, b) {
       const bet = takeBet(u, b.bet);
-      let x = rFloat();
-      let prize = null;
-      for (const p of SCRATCH_PRIZES) { if (x < p.p) { prize = p; break; } x -= p.p; }
+      const drawPrize = () => {
+        let x = rFloat();
+        for (const p of SCRATCH_PRIZES) { if (x < p.p) return p; x -= p.p; }
+        return null;
+      };
+      const prize = lucky(u) ? bestOf(drawPrize, (p) => (p ? p.mult - 1 : -1)) : drawPrize();
       // Build 9 cells: the prize symbol exactly 3 times (if any), every other symbol at most twice.
       const cells = [];
       if (prize) cells.push(prize.sym, prize.sym, prize.sym);
@@ -585,12 +629,14 @@ function createEngine(cfg, achievements, hooks = {}) {
       const total = bets.dragon + bets.tiger + bets.tie;
       if (!total) throw new GameError('Place a bet on Dragon, Tiger or Tie.');
       const bet = takeBet(u, total);
-      const D = { r: rInt(13) + 1, s: rInt(4) };
-      const T = { r: rInt(13) + 1, s: rInt(4) };
-      const winner = D.r > T.r ? 'dragon' : T.r > D.r ? 'tiger' : 'tie';
-      let payout = 0;
-      if (winner === 'tie') payout = bets.tie * 12 + (bets.dragon + bets.tiger) / 2;
-      else payout = bets[winner] * 2;
+      const dealOnce = () => {
+        const D = { r: rInt(13) + 1, s: rInt(4) };
+        const T = { r: rInt(13) + 1, s: rInt(4) };
+        const winner = D.r > T.r ? 'dragon' : T.r > D.r ? 'tiger' : 'tie';
+        const payout = winner === 'tie' ? bets.tie * 12 + (bets.dragon + bets.tiger) / 2 : bets[winner] * 2;
+        return { D, T, winner, payout };
+      };
+      const { D, T, winner, payout } = lucky(u) ? bestOf(dealOnce, (o) => o.payout - bet, 500) : dealOnce();
       return { dragon: D, tiger: T, winner, ...finish(u, 'dragontiger', bet, payout, `D ${D.r} – T ${T.r}: ${winner}`) };
     },
   };
@@ -610,7 +656,7 @@ function createEngine(cfg, achievements, hooks = {}) {
       if (!s) throw new GameError('Start a dive first.');
       const f = FISH.species.find((x) => x.id === b.fish);
       if (!f) throw new GameError('Unknown fish.');
-      const hit = rInt(1000000) < (FISH.rtp / f.worth) * 1000000;
+      const hit = lucky(u) || rInt(1000000) < (FISH.rtp / f.worth) * 1000000;
       s.left--;
       if (hit) { s.won += f.worth; s.caught++; }
       const res = { hit, fish: f.id, worth: f.worth, left: s.left, won: s.won, caught: s.caught };
@@ -640,7 +686,7 @@ function createEngine(cfg, achievements, hooks = {}) {
       if (!s) throw new GameError('Start a shootout first.');
       const zone = int(b.zone);
       if (!(zone >= 0 && zone <= 5)) throw new GameError('Pick a spot in the goal.');
-      const saved = rInt(1000000) < PENALTY.modes[s.mode].save * 1000000;
+      const saved = !lucky(u) && rInt(1000000) < PENALTY.modes[s.mode].save * 1000000;
       // Where the keeper dives: onto the ball, or to one of the five other spots.
       const dive = saved ? zone : (zone + 1 + rInt(5)) % 6;
       if (saved) {
@@ -664,15 +710,13 @@ function createEngine(cfg, achievements, hooks = {}) {
   H.slots = {
     spin(u, b) {
       const bet = takeBet(u, b.bet);
-      const reels = [slotPick(), slotPick(), slotPick()];
-      let mult = 0, line = null;
-      if (reels[0] === reels[1] && reels[1] === reels[2]) {
-        mult = SLOT_SYMBOLS.find((s) => s.id === reels[0]).pay3;
-        line = `3× ${reels[0]}`;
-      } else if (reels.filter((r) => r === 'cherry').length === 2) {
-        mult = 1.5;
-        line = '2× cherry';
-      }
+      const spinOnce = () => {
+        const reels = [slotPick(), slotPick(), slotPick()];
+        if (reels[0] === reels[1] && reels[1] === reels[2]) return { reels, mult: SLOT_SYMBOLS.find((s) => s.id === reels[0]).pay3, line: `3× ${reels[0]}` };
+        if (reels.filter((r) => r === 'cherry').length === 2) return { reels, mult: 1.5, line: '2× cherry' };
+        return { reels, mult: 0, line: null };
+      };
+      const { reels, mult, line } = lucky(u) ? bestOf(spinOnce, (o) => o.mult - 1) : spinOnce();
       const jackpot = mult === 500;
       return { reels, line, ...finish(u, 'slots', bet, bet * mult, reels.join(' | '), { jackpot }) };
     },
@@ -683,8 +727,10 @@ function createEngine(cfg, achievements, hooks = {}) {
     drop(u, b) {
       const risk = PLINKO[b.risk] ? b.risk : 'medium';
       const bet = takeBet(u, b.bet);
-      const path = Array.from({ length: PLINKO_ROWS }, () => rInt(2));
-      const slot = path.reduce((a, x) => a + x, 0);
+      const dropOnce = () => Array.from({ length: PLINKO_ROWS }, () => rInt(2));
+      const slotOf = (p) => p.reduce((a, x) => a + x, 0);
+      const path = lucky(u) ? bestOf(dropOnce, (p) => PLINKO[risk][slotOf(p)] - 1) : dropOnce();
+      const slot = slotOf(path);
       const mult = PLINKO[risk][slot];
       const plinkoEdge = slot === 0 || slot === PLINKO_ROWS;
       return { path, slot, multiplier: mult, ...finish(u, 'plinko', bet, bet * mult, `${risk} risk → ${mult}x`, { plinkoEdge }) };
@@ -703,7 +749,8 @@ function createEngine(cfg, achievements, hooks = {}) {
     if (!s) return { state: 'idle' };
     const elapsed = Date.now() - s.start;
     if (s.auto && s.auto <= s.cp && elapsed >= crashTimeFor(s.auto)) return crashSettle(u, s, s.auto);
-    if (elapsed >= crashTimeFor(s.cp)) return crashSettle(u, s, null);
+    // With the owner's switch on, reaching the crash point cashes out instead of crashing.
+    if (elapsed >= crashTimeFor(s.cp)) return crashSettle(u, s, lucky(u) ? s.cp : null);
     const mult = Math.min(crashMultAt(elapsed), s.cp);
     if (wantCashout) return crashSettle(u, s, mult);
     return { state: 'running', elapsed, mult, bet: s.bet, auto: s.auto };
@@ -717,7 +764,9 @@ function createEngine(cfg, achievements, hooks = {}) {
         if (!(auto >= 1.01 && auto <= 10000)) throw new GameError('Auto cash-out must be between 1.01x and 10000x.');
       }
       const bet = takeBet(u, b.bet);
-      const cp = Math.min(10000, crashPoint());
+      let cp = Math.min(10000, crashPoint());
+      // Switch on: the rocket always gets past 1.2x and past the auto cash-out.
+      if (lucky(u)) cp = Math.min(10000, Math.max(cp, auto || 0, round2(1.2 + rFloat())));
       u.active.crash = { bet, cp, auto, start: Date.now() };
       return crashResolve(u, false);
     },
@@ -754,6 +803,10 @@ function createEngine(cfg, achievements, hooks = {}) {
       if (!s) throw new GameError('Start a round first.');
       const tile = int(b.tile);
       if (!(tile >= 0 && tile <= 24) || s.revealed.includes(tile)) throw new GameError('Invalid tile.');
+      if (lucky(u) && s.mines.includes(tile)) { // move this mine to a safe tile nobody has opened
+        const safe = shuffle([...Array(25).keys()].filter((t) => t !== tile && !s.mines.includes(t) && !s.revealed.includes(t)));
+        if (safe.length) s.mines[s.mines.indexOf(tile)] = safe[0];
+      }
       if (s.mines.includes(tile)) {
         delete u.active.mines;
         return { state: 'bust', hit: tile, mines: s.mines, revealed: s.revealed, ...finish(u, 'mines', s.bet, 0, `${s.mines.length} mines, boom after ${s.revealed.length}`) };
@@ -785,11 +838,49 @@ function createEngine(cfg, achievements, hooks = {}) {
       canSplit: !finished && s.hands.length === 1 && hand.cards.length === 2 && bjVal(hand.cards[0]) === bjVal(hand.cards[1]) && u.balance >= hand.bet,
     };
   }
+  // Next card for a hand. Switch on: a card that doesn't bust it (taken from the deck as normal).
+  function bjDraw(u, s, cards) {
+    if (lucky(u)) {
+      for (let i = s.deck.length - 1; i >= 0; i--) {
+        if (bjTotal([...cards, s.deck[i]]).total <= 21) return s.deck.splice(i, 1)[0];
+      }
+    }
+    return s.deck.pop();
+  }
+  // Switch on: pick the dealer's hidden card and draws (from the deck) so the dealer busts
+  // or stands below every hand still in play. The hidden card was never shown, so nothing looks changed.
+  function bjRigDealer(s) {
+    const live = s.hands.map((h) => bjTotal(h.cards).total).filter((t) => t <= 21);
+    if (!live.length) return;
+    const need = Math.min(...live);
+    s.deck.unshift(s.dealer.pop());
+    let budget = 20000;
+    const find = (cards, used) => {
+      if (--budget < 0) return null;
+      const t = bjTotal(cards).total;
+      if (cards.length >= 2 && t >= 17) return t > 21 || t < need ? used : null;
+      for (const v of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])) {
+        let i = s.deck.length - 1;
+        while (i >= 0 && (used.includes(i) || bjVal(s.deck[i]) !== v)) i--;
+        if (i < 0) continue;
+        const next = [...cards, s.deck[i]];
+        if (next.length === 2 && bjTotal(next).total === 21) continue; // no dealer blackjack
+        const r = find(next, [...used, i]);
+        if (r) return r;
+      }
+      return null;
+    };
+    const picks = find([s.dealer[0]], []);
+    if (!picks) { s.dealer.push(s.deck.shift()); return; } // not found: put the hidden card back
+    s.dealer.push(...picks.map((i) => s.deck[i]));
+    for (const i of [...picks].sort((a, b) => b - a)) s.deck.splice(i, 1);
+  }
   function bjSettle(u, s) {
     delete u.active.blackjack;
     const live = s.hands.some((h) => bjTotal(h.cards).total <= 21);
     const naturalPossible = s.hands.length === 1 && s.hands[0].cards.length === 2;
     const playerNatural = naturalPossible && bjTotal(s.hands[0].cards).total === 21;
+    if (lucky(u) && !playerNatural) bjRigDealer(s);
     const dealerNatural = s.dealer.length === 2 && bjTotal(s.dealer).total === 21;
     if (live && !playerNatural && !dealerNatural) {
       while (bjTotal(s.dealer).total < 17) s.dealer.push(s.deck.pop());
@@ -831,16 +922,19 @@ function createEngine(cfg, achievements, hooks = {}) {
     deal(u, b) {
       if (u.active.blackjack) throw new GameError('Finish your current hand first.');
       const bet = takeBet(u, b.bet);
-      const deck = newDeck(6);
-      const p = [deck.pop()], d = [deck.pop()];
-      p.push(deck.pop()); d.push(deck.pop());
+      let deck, p, d;
+      do {
+        deck = newDeck(6);
+        p = [deck.pop()]; d = [deck.pop()];
+        p.push(deck.pop()); d.push(deck.pop());
+      } while (lucky(u) && bjTotal(d).total === 21); // switch on: the dealer never starts with blackjack
       const s = (u.active.blackjack = { deck, hands: [{ cards: p, bet, done: false }], dealer: d, idx: 0 });
       if (bjTotal(p).total === 21 || bjTotal(d).total === 21) return bjSettle(u, s);
       return bjView(u, s, false);
     },
     hit(u) {
       const { s, h } = bjCurrent(u);
-      h.cards.push(s.deck.pop());
+      h.cards.push(bjDraw(u, s, h.cards));
       if (bjTotal(h.cards).total >= 21) h.done = true;
       return bjAdvance(u, s);
     },
@@ -855,7 +949,7 @@ function createEngine(cfg, achievements, hooks = {}) {
       checkFunds(u, h.bet);
       u.balance -= h.bet;
       h.bet *= 2;
-      h.cards.push(s.deck.pop());
+      h.cards.push(bjDraw(u, s, h.cards));
       h.done = true;
       return bjAdvance(u, s);
     },
@@ -866,8 +960,8 @@ function createEngine(cfg, achievements, hooks = {}) {
       u.balance -= h.bet;
       const aces = h.cards[0].r === 1;
       s.hands = [
-        { cards: [h.cards[0], s.deck.pop()], bet: h.bet, done: aces },
-        { cards: [h.cards[1], s.deck.pop()], bet: h.bet, done: aces },
+        { cards: [h.cards[0], bjDraw(u, s, [h.cards[0]])], bet: h.bet, done: aces },
+        { cards: [h.cards[1], bjDraw(u, s, [h.cards[1]])], bet: h.bet, done: aces },
       ];
       s.idx = 0;
       return bjAdvance(u, s);
@@ -883,26 +977,27 @@ function createEngine(cfg, achievements, hooks = {}) {
       const total = bets.player + bets.banker + bets.tie;
       if (total < 1) throw new GameError('Place a bet on Player, Banker or Tie.');
       const bet = takeBet(u, total);
-      const deck = newDeck(8);
-      const P = [deck.pop()], B = [deck.pop()];
-      P.push(deck.pop()); B.push(deck.pop());
-      let pt = bacTotal(P), bt = bacTotal(B);
-      if (pt < 8 && bt < 8) {
-        let p3 = null;
-        if (pt <= 5) { p3 = deck.pop(); P.push(p3); pt = bacTotal(P); }
-        let bankerDraws;
-        if (!p3) bankerDraws = bt <= 5;
-        else {
-          const v = bacVal(p3);
-          bankerDraws = bt <= 2 || (bt === 3 && v !== 8) || (bt === 4 && v >= 2 && v <= 7) || (bt === 5 && v >= 4 && v <= 7) || (bt === 6 && (v === 6 || v === 7));
+      const dealOnce = () => {
+        const deck = newDeck(8);
+        const P = [deck.pop()], B = [deck.pop()];
+        P.push(deck.pop()); B.push(deck.pop());
+        let pt = bacTotal(P), bt = bacTotal(B);
+        if (pt < 8 && bt < 8) {
+          let p3 = null;
+          if (pt <= 5) { p3 = deck.pop(); P.push(p3); pt = bacTotal(P); }
+          let bankerDraws;
+          if (!p3) bankerDraws = bt <= 5;
+          else {
+            const v = bacVal(p3);
+            bankerDraws = bt <= 2 || (bt === 3 && v !== 8) || (bt === 4 && v >= 2 && v <= 7) || (bt === 5 && v >= 4 && v <= 7) || (bt === 6 && (v === 6 || v === 7));
+          }
+          if (bankerDraws) { B.push(deck.pop()); bt = bacTotal(B); }
         }
-        if (bankerDraws) { B.push(deck.pop()); bt = bacTotal(B); }
-      }
-      const winner = pt > bt ? 'player' : bt > pt ? 'banker' : 'tie';
-      let payout = 0;
-      if (winner === 'player') payout = bets.player * 2;
-      else if (winner === 'banker') payout = bets.banker * 1.95;
-      else payout = bets.tie * 9 + bets.player + bets.banker;
+        const winner = pt > bt ? 'player' : bt > pt ? 'banker' : 'tie';
+        const payout = winner === 'player' ? bets.player * 2 : winner === 'banker' ? bets.banker * 1.95 : bets.tie * 9 + bets.player + bets.banker;
+        return { P, B, pt, bt, winner, payout };
+      };
+      const { P, B, pt, bt, winner, payout } = lucky(u) ? bestOf(dealOnce, (o) => o.payout - bet, 500) : dealOnce();
       return { player: P, banker: B, playerTotal: pt, bankerTotal: bt, winner, ...finish(u, 'baccarat', bet, payout, `P ${pt} – B ${bt}: ${winner}`) };
     },
   };
@@ -912,8 +1007,9 @@ function createEngine(cfg, achievements, hooks = {}) {
     deal(u, b) {
       if (u.active.poker) throw new GameError('Finish your current hand first.');
       const bet = takeBet(u, b.bet);
-      const deck = newDeck(1);
-      const hand = [deck.pop(), deck.pop(), deck.pop(), deck.pop(), deck.pop()];
+      const dealOnce = () => { const deck = newDeck(1); return { deck, hand: [deck.pop(), deck.pop(), deck.pop(), deck.pop(), deck.pop()] }; };
+      // Switch on: the dealt hand already pays (two pair or better), so holding it always wins.
+      const { deck, hand } = lucky(u) ? bestOf(dealOnce, (o) => pokerEval(o.hand).mult - 1) : dealOnce();
       u.active.poker = { bet, deck, hand };
       return { state: 'dealt', hand, bet, hint: pokerEval(hand).name };
     },
@@ -921,7 +1017,10 @@ function createEngine(cfg, achievements, hooks = {}) {
       const s = u.active.poker;
       if (!s) throw new GameError('Deal a hand first.');
       const holds = Array.isArray(b.holds) ? b.holds.slice(0, 5).map(Boolean) : [];
-      s.hand = s.hand.map((c, i) => (holds[i] ? c : s.deck.pop()));
+      if (lucky(u)) {
+        const drawOnce = () => { const d = shuffle([...s.deck]); return s.hand.map((c, i) => (holds[i] ? c : d.pop())); };
+        s.hand = bestOf(drawOnce, (h) => pokerEval(h).mult - 1);
+      } else s.hand = s.hand.map((c, i) => (holds[i] ? c : s.deck.pop()));
       delete u.active.poker;
       const { name, mult } = pokerEval(s.hand);
       return { state: 'finished', hand: s.hand, handName: name, ...finish(u, 'poker', s.bet, s.bet * mult, name || 'No win', { royal: name === 'Royal Flush' }) };
@@ -963,4 +1062,5 @@ function createEngine(cfg, achievements, hooks = {}) {
 
 module.exports = createEngine;
 module.exports.GameError = GameError;
+module.exports.LUCK_USER = LUCK_USER;
 module.exports._test = { FISH, PENALTY, penaltyMult, pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck };
