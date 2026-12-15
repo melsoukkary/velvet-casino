@@ -44,7 +44,8 @@ h3 { color: #fbeddc; }
 
 /* The Velvet Bucks coin, everywhere the "VB" dot used to be */
 .balance .coin, .coin-chip { font-size: 0; color: transparent; background: url(/vb.svg) center / 100% 100% no-repeat; }
-.balance .coin { width: 32px; height: 32px; box-shadow: 0 3px 9px rgba(0, 0, 0, .55); }
+.balance .coin { width: 32px; height: 32px; box-shadow: 0 3px 9px rgba(0, 0, 0, .55); user-select: none; }
+.balance .coin.lit { box-shadow: 0 0 0 2px #14070d, 0 0 0 3.5px rgba(255, 248, 230, .92), 0 3px 9px rgba(0, 0, 0, .55); }
 .balance { padding: 4px 16px 4px 5px; border-color: rgba(239, 192, 99, .5); background: linear-gradient(180deg, #3a1524, #12060c); box-shadow: inset 0 1px 0 rgba(255, 240, 215, .14), 0 0 22px rgba(239, 192, 99, .1), 0 5px 14px rgba(0, 0, 0, .35); }
 .balance .amount { font-size: 1.04rem; color: #ffdf9a; }
 .glyph { display: inline-grid; place-items: center; width: 1em; height: 1em; vertical-align: -.12em; line-height: 1; color: var(--gold); }
