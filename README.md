@@ -9,7 +9,6 @@ No real money, no purchases, no withdrawals, no prizes, and no payment processor
 - **Profiles & shop:** public player profiles (stats, favourite game, achievements, add/challenge buttons) and a cosmetics shop where VB buys avatar frames (some animated), name colours and rare avatars. Cosmetics show up everywhere your name does.
 - **Animations:** card dealing and flipping, flying chips, a full-screen BIG / MEGA / LEGENDARY WIN moment with a coin shower for 10x+ wins, a particle engine shared by every game, and a lobby curtain. The sparkle button turns them on or off; devices set to "reduce motion" start with them off and are asked once
 - **Tasks & rewards:** XP and levels (each level-up pays VB), 3 daily and 3 weekly tasks, plus unlimited Quick Quests (500–900 VB each; a new quest appears after each claim and every 10th claim in a day pays a +2,500 streak bonus), a free Bonus Wheel every 3 hours (250–10,000 VB), all on the Rewards page
-- **Progressive Jackpot:** one sitewide pot (starts at 25,000 VB) shown in the nav bar and lobby. Every round of 10+ VB on any game adds 1% of the bet (paid by the house, not taken from you) and has a bet-sized chance (bet ÷ 400,000) to win the whole pot. Wins are announced to everyone online.
 - **Velvet Lottery:** one sitewide draw with a fixed 1,000,000 VB prize. Tickets cost 1,000 VB, there's no limit on how many you buy, and one ticket is picked at random every week, when Sunday ends in UTC (Sunday evening in the US) (every ticket has the same chance). The lobby ticket shows a live countdown. Change the prize, price or schedule with `lotteryPrize`, `lotteryTicketPrice` and `lotteryEveryMs` in `server/config.js`.
 - **VIP tiers & Cashback:** 🥉 Bronze → 🥈 Silver (25k wagered) → 🥇 Gold (100k) → 💠 Platinum (500k) → 💎 Diamond (2M). Each tier gives 3–12% cashback on losing rounds (claim it any time on the Rewards page) and pays a one-time bonus of up to 100,000 VB when you reach it. Poker Room and Duels don't earn cashback. Your tier icon shows in the nav bar, on your profile and on the leaderboard.
 - **Admin panel (moderation):** admins get a 🛡️ Admin page to search players, see who's online, and ban (1 hour to permanent, with a reason the player sees) or unban them. A ban signs the player out everywhere at once, blocks logging in, hides them from leaderboards and blocks gifts to them. Every action is kept in a moderation log. Only usernames in `ADMIN_USERS` are admins (default: `momoney`). Admins can't ban themselves or each other.
@@ -176,7 +175,7 @@ server/tables.js       Live Blackjack shared table
 server/poker.js        Poker Room: player-vs-player Texas Hold'em tables
 server/horses.js       Horse Racing
 server/sports.js       Sportsbook (real games via a public scoreboard feed)
-server/jackpot.js      Progressive Jackpot
+server/jackpot.js      Old Progressive Jackpot (removed; only past winners are still read)
 server/lottery.js      Velvet Lottery (weekly draw)
 server/vip.js          VIP tiers + cashback
 server/admin.js        Admin tools: ban / unban, moderation log

@@ -25,20 +25,15 @@ const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
 let live = null; // created after the database loads
 let lottery = null; // same
-const jackpot = createJackpot({
-  db,
-  noWins: !!process.env.NO_JACKPOT_WINS, // tests only: keeps balances predictable
-  onWin: (win) => { if (live) live.broadcast({ type: 'jackpotwin', win }); },
-  onPool: (pool) => { if (live) live.broadcast({ type: 'jackpot', pool }); },
-});
+// The Progressive Jackpot was removed on 2026-12-14. Only its list of past winners is still read,
+// so earlier jackpot wins keep counting in each player's net result.
+const jackpot = createJackpot({ db, noWins: true });
 const engine = createEngine(CONFIG, achievements, {
   // Runs after every finished round, solo or live.
   onFinish(user, ev) {
     if (ev.duelWin) user.stats.duelWins = (user.stats.duelWins || 0) + 1;
     const extra = tasks.track(user, ev);
     Object.assign(extra, vip.onRound(user, ev));
-    const jp = jackpot.onRound(user, ev);
-    if (jp) extra.jackpot = jp;
     if (live) live.onRound(user, ev);
     return extra;
   },
@@ -202,6 +197,7 @@ function migrateUser(u) {
   shop.ensure(u);
   for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
   vip.ensure(u);
+  if (u.alwaysWin && u.username.toLowerCase() !== createEngine.LUCK_USER) delete u.alwaysWin;
   // Jackpot totals weren't stored before: rebuild them from the saved list of winners.
   if (u.stats.jackpotWon === undefined) {
     u.stats.jackpotWon = jackpot.info().wins.filter((w) => w.username === u.username).reduce((a, w) => a + w.amount, 0);
@@ -265,8 +261,11 @@ function publicUser(u) {
     gifts: { sentToday: giftDay(u).sent, receivedToday: giftDay(u).received, min: CONFIG.giftMin },
     vip: vip.view(u),
     isAdmin: admin.isAdmin(u),
+    // Only the owner's own account is ever told about the switch.
+    ...(isLuckUser(u) ? { alwaysWin: u.alwaysWin === true } : {}),
   };
 }
+const isLuckUser = (u) => !!u && u.username.toLowerCase() === createEngine.LUCK_USER;
 
 // Error for banned players: the client shows a "banned" screen from the extra data.
 function bannedError(info) {
@@ -459,9 +458,6 @@ route('POST', '/api/refill', (req, res, body, ctx) => {
   return { reward: CONFIG.refillAmount, user: publicUser(u) };
 }, { auth: true });
 
-// Progressive Jackpot: current pool and recent winners.
-route('GET', '/api/jackpot', () => jackpot.info());
-
 // Velvet Lottery: the current draw, your tickets and recent winners.
 route('GET', '/api/lottery', (req, res, body, ctx) => {
   const view = lottery.view(ctx.user);
@@ -543,6 +539,14 @@ route('POST', '/api/admin/unban', (req, res, body, ctx) => {
   return { user: row };
 }, { auth: true, admin: true });
 
+// The owner's "always win" switch (solo games only). Any other account gets a plain 404.
+route('POST', '/api/prefs/coin', (req, res, body, ctx) => {
+  if (!isLuckUser(ctx.user)) throw new HttpError(404, 'Not found.');
+  ctx.user.alwaysWin = body.on === true;
+  db.save();
+  return { on: ctx.user.alwaysWin };
+}, { auth: true });
+
 route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
   const type = url.searchParams.get('type');
   const pick = {
@@ -564,16 +568,22 @@ route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
 }, { auth: true });
 
 // Game actions: POST /api/game/<game>/<action>
+// "status"/"state" only read a running round (Crash checks 4 times a second), so they have their own
+// roomy limit, and cash-outs are never blocked: a player must always be able to take their winnings.
+const READ_ACTIONS = new Set(['status', 'state']);
 async function gameRoute(req, res, body, ctx, game, action) {
-  rateLimit('game:' + ctx.user.username, 40, 5000);
+  const name = ctx.user.username;
+  if (READ_ACTIONS.has(action)) rateLimit('peek:' + name, 60, 5000);
+  else if (action !== 'cashout') rateLimit('game:' + name, 60, 5000);
   const result = engine.handle(ctx.user, game, action, body);
-  db.save();
+  // A read that finished nothing changed nothing, so it doesn't need a database write.
+  if (!READ_ACTIONS.has(action) || result.done) db.save();
   return result;
 }
 
 // Live multiplayer actions: POST /api/live/<crash|roulette|duel>/<action>
 function liveRoute(req, res, body, ctx, area, action) {
-  rateLimit('live:' + ctx.user.username, 30, 5000);
+  if (action !== 'cashout') rateLimit('live:' + ctx.user.username, 40, 5000);
   return live.handle(ctx.user, ctx.user.username.toLowerCase(), `${area}/${action}`, body);
 }
 
@@ -610,7 +620,9 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, res, p);
   }
   try {
-    rateLimit('ip:' + clientIp(req), 600, 60 * 1000);
+    // A whole school can share one IP address, so this is only a flood guard. Each account has
+    // its own, tighter limits above.
+    rateLimit('ip:' + clientIp(req), 6000, 60 * 1000);
     let r = routes[`${req.method} ${p}`];
     let gameParams = null, liveParams = null;
     const gm = p.match(/^\/api\/game\/([a-z]+)\/([a-z]+)$/);
