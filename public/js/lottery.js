@@ -32,7 +32,7 @@ const FIELDS = {
   mine: () => fmt(data.mine),
   have: () => (data.mine ? `You have ${plural(data.mine, 'ticket')}` : 'You have no tickets yet'),
   chance,
-  when: () => `${every(data.everyMs)} at ${new Date(endsAt + 500).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} your time`,
+  when: () => `${every(data.everyMs)} at ${new Date(Math.round(endsAt / 60000) * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} your time`,
 };
 // Every [data-lt] element on the page shows one live value.
 function paint() {

@@ -92,18 +92,6 @@ function showUnlocked(list) {
 // Level-ups and finished tasks that come back with any round result.
 function showProgress(res) {
   if (!res) return;
-  if (res.jackpot) {
-    trackRound({ bet: 0, payout: res.jackpot });
-    setTimeout(() => {
-      sound.bigWin();
-      ui.confetti(220);
-      ui.modal({
-        icon: '💰', title: 'JACKPOT!',
-        body: `<p class="jp-won">+${fmt(res.jackpot)} ${esc(state.config.currencyShort)}</p><p class="muted">You hit the Progressive Jackpot! Everyone online just saw your name.</p>`,
-        buttons: [{ label: 'LET’S GO!', cls: 'btn-primary' }],
-      });
-    }, 900);
-  }
   if (res.vipUp) {
     const v = res.vipUp;
     if (state.user.vip) state.user.vip.tier = { id: v.id, name: v.name, icon: v.icon, cashback: v.cashback };
@@ -127,7 +115,7 @@ function showProgress(res) {
   }
   if (res.tasksCompleted && res.tasksCompleted.length) updateRewardsDot();
 }
-const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.jackpot || 0) + (res.vipUp ? res.vipUp.bonus : 0);
+const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.vipUp ? res.vipUp.bonus : 0);
 
 function updateLevelChip() {
   const el = $('#level-chip');
@@ -138,6 +126,22 @@ function updateLevelChip() {
   }
   const a = $('#admin-link');
   if (a) a.hidden = !state.user?.isAdmin;
+  syncCoin();
+}
+
+// Owner-only switch: double-click the VB coin next to the balance. A thin light ring on the coin
+// means it's on. Only the owner's account has the alwaysWin field; for everyone else this does nothing.
+function syncCoin() {
+  const c = $('#balance .coin');
+  if (c) c.classList.toggle('lit', state.user?.alwaysWin === true);
+}
+async function toggleCoin() {
+  if (typeof state.user?.alwaysWin !== 'boolean') return;
+  try {
+    const r = await api.post('/api/prefs/coin', { on: !state.user.alwaysWin });
+    state.user.alwaysWin = r.on;
+    syncCoin();
+  } catch { /* stays as it was */ }
 }
 
 // ------------------------------ Banned screen --------------------------------
@@ -230,7 +234,8 @@ function makeCtx() {
         throw e;
       }
     },
-    async play(game, action, body = {}) {
+    // quiet: background checks (e.g. Crash's status) fail silently; the next check tries again.
+    async play(game, action, body = {}, { quiet = false } = {}) {
       try {
         const res = await api.post(`/api/game/${game}/${action}`, body);
         // Show the bet leaving the balance now; the win is added in settle() after the animation.
@@ -239,7 +244,7 @@ function makeCtx() {
         return res;
       } catch (e) {
         if (e.status === 401) { state.user = null; render(); }
-        ui.toastError(e);
+        if (!quiet) ui.toastError(e);
         if (/Not enough/.test(e.message)) maybeOfferRefill();
         throw e;
       }
@@ -274,36 +279,6 @@ live.on('refund', (msg) => { setBalance(msg.balance); ui.toast(esc(msg.reason), 
 const updateOnline = () => { const el = $('#online'); if (el) el.querySelector('b').textContent = liveState.online; };
 live.on('presence', updateOnline);
 
-// --------------------------- Progressive Jackpot -----------------------------
-const jp = { pool: 0, wins: [], shown: 0, anim: null };
-function setJackpot(pool) {
-  jp.pool = pool;
-  const chip = $('#jp-chip b');
-  if (!chip) return;
-  // Count up smoothly to the new pool size.
-  cancelAnimationFrame(jp.anim);
-  const from = jp.shown || pool, t0 = performance.now();
-  const step = (t) => {
-    const k = Math.min(1, (t - t0) / 900);
-    jp.shown = Math.round(from + (pool - from) * k);
-    for (const el of [chip, $('#jp-big')]) if (el) el.textContent = fmt(jp.shown);
-    if (k < 1) jp.anim = requestAnimationFrame(step);
-  };
-  jp.anim = requestAnimationFrame(step);
-}
-async function loadJackpot() {
-  try { const r = await api.get('/api/jackpot'); jp.wins = r.wins; setJackpot(r.pool); } catch { /* try again later */ }
-}
-live.on('hello', loadJackpot);
-live.on('jackpot', (msg) => setJackpot(msg.pool));
-live.on('jackpotwin', (msg) => {
-  const w = msg.win;
-  jp.wins.unshift(w);
-  jp.wins.length = Math.min(jp.wins.length, 10);
-  if (!state.user || w.username === state.user.username) return; // the winner gets the big pop-up instead
-  sound.achievement();
-  ui.toast(`💰 <b>${esc(w.username)}</b> just hit the <b class="gold">JACKPOT</b> for <b class="gold">${fmt(w.amount)} ${esc(state.config.currencyShort)}</b> on ${esc(gameName(w.game))}!`, { icon: esc(w.avatar), type: 'gold', ms: 8000 });
-});
 watchLottery({ state, setBalance, trackRound });
 live.on('hello', updateOnline);
 
@@ -559,11 +534,10 @@ async function renderLobby(root) {
       <div class="mq-curtain l"></div><div class="mq-curtain r"></div><div class="mq-valance"></div>
       <div class="mq-inner">
         <p class="mq-hi">Welcome back, <b>${esc(u.username)}</b></p>
-        <h1 class="mq-label">Progressive Jackpot</h1>
-        <div class="mq-amt"><b id="jp-big">${fmt(jp.shown || jp.pool)}</b><span>${esc(cur)}</span></div>
-        <p class="mq-sub">Any round of 10+ ${esc(cur)}, on any game, can win the whole pot.</p>
+        <h1 class="mq-label">Your balance</h1>
+        <div class="mq-amt"><b>${fmt(u.balance)}</b><span>${esc(cur)}</span></div>
+        <p class="mq-sub">Play money only: ${esc(state.config.currencyName)} have no cash value.</p>
         <div class="row" id="hero-actions"></div>
-        <div class="jp-wins" id="jp-wins"></div>
       </div>
     </section>
     <div class="ledger">
@@ -625,12 +599,9 @@ async function renderLobby(root) {
     $$('[data-live]', el).forEach((x) => (x.textContent = liveCount(x.dataset.live)));
     $('#lobby-online b', el).textContent = liveState.online || 1;
     ui.swapList($('#feed', el), liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>');
-    $('#jp-wins', el).innerHTML = jp.wins.length
-      ? `<span class="muted">Last winners</span>${jp.wins.slice(0, 3).map((w) => `<div class="jp-win">${esc(w.avatar)} <a href="#/u/${encodeURIComponent(w.username)}">${esc(w.username)}</a> <b class="gold">${fmt(w.amount)}</b> <span class="muted">${ui.timeAgo(w.t)}</span></div>`).join('')}`
-      : '<span class="muted">Nobody has hit it yet.</span>';
   };
   refreshLive();
-  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'jackpotwin'].map((t) => live.on(t, refreshLive));
+  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => { offs.forEach((f) => f()); stopVelvet(); io.disconnect(); };
   const actions = $('#hero-actions', el);
   if (u.daily.available) {
@@ -939,9 +910,11 @@ async function boot() {
   $('#motion-btn').addEventListener('click', toggleMotion);
   syncMotion();
   $('#daily-btn').addEventListener('click', claimDaily);
+  $('#balance .coin').addEventListener('dblclick', toggleCoin);
   try {
     state.user = (await api.get('/api/me')).user;
     setBalance(state.user.balance, false);
+    syncCoin();
   } catch (e) {
     state.user = null;
     if (e.data?.banned) { window.addEventListener('hashchange', render); return showBanned(e.data.banned); }
