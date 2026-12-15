@@ -107,24 +107,41 @@ export default {
       if (!running || polling || busy) return;
       polling = true;
       try {
-        const res = await ctx.play('crash', 'status');
+        const res = await ctx.play('crash', 'status', {}, { quiet: true });
         if (!running || busy) return; // a cash-out finished (or is finishing) the round meanwhile
         if (res.state === 'running') {
           // Resync clock if we drifted.
           const local = performance.now() - startPerf;
           if (Math.abs(local - res.elapsed) > 300) startPerf = performance.now() - res.elapsed;
         } else if (res.state === 'crashed' || res.state === 'cashed') finish(res);
-      } catch { /* toast already shown */ } finally { polling = false; }
+        else if (res.state === 'idle') { // the round already ended (e.g. a cash-out whose reply got lost)
+          running = false;
+          clearInterval(pollTimer);
+          ctx.settle({ balance: res.balance });
+          small.textContent = 'Round finished: see your history';
+          setIdleButton();
+        }
+      } catch { /* the next check tries again */ } finally { polling = false; }
     }
 
+    // A dropped connection or a server hiccup retries right away, so a cash-out is never lost.
     async function cashOut() {
       if (!running || busy) return;
       busy = true;
       go.disabled = true;
       try {
-        const res = await ctx.play('crash', 'cashout');
-        if ((res.state === 'crashed' || res.state === 'cashed') && running) finish(res);
-      } catch { if (running) go.disabled = false; } finally { busy = false; }
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const res = await ctx.play('crash', 'cashout', {}, { quiet: attempt < 2 });
+            if ((res.state === 'crashed' || res.state === 'cashed') && running) finish(res);
+            break;
+          } catch (e) {
+            const retry = attempt < 2 && (e.status === 0 || e.status === 429 || e.status >= 500);
+            if (!retry) { if (running) go.disabled = false; break; }
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+      } finally { busy = false; }
     }
     // Cash out on press (not release) so a fast tap is never lost.
     let pressedAt = 0;
