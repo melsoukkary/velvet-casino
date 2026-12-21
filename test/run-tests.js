@@ -1104,10 +1104,11 @@ function rtp(game, action, body, n) {
       assert.strictEqual(b.data.user.balance, me.balance - n * 1000);
       assert.strictEqual(b.data.user.net, me.net - n * 1000, 'tickets count in the net result');
       assert.ok(b.data.lottery.mine === n && b.data.lottery.sold >= n);
-      assert.strictEqual((await call('GET', '/api/config')).data.maxBet, 10000000);
-      const over = await call('POST', '/api/game/dice/roll', { bet: 10000001, target: 50, mode: 'over' });
-      assert.ok(over.status === 400 && /Maximum bet/.test(over.data.error));
-      assert.ok(/Not enough/.test((await call('POST', '/api/game/dice/roll', { bet: 9000000, target: 50, mode: 'over' })).data.error), '9M is allowed if you have it');
+      assert.strictEqual((await call('GET', '/api/config')).data.maxBet, Number.MAX_SAFE_INTEGER, 'no bet limit');
+      // Any bet is allowed if you have it: only the balance stops it.
+      for (const big of [10000001, 5e12, Number.MAX_SAFE_INTEGER]) {
+        assert.ok(/Not enough/.test((await call('POST', '/api/game/dice/roll', { bet: big, target: 50, mode: 'over' })).data.error), big + ' is allowed if you have it');
+      }
     });
     await test('VIP + cashback over HTTP', async () => {
       const me = (await call('GET', '/api/me')).data.user;
