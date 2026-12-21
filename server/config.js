@@ -12,7 +12,9 @@ module.exports = {
 
   startingBalance: 10000,
   minBet: 1,
-  maxBet: 10000000,
+  // No real bet limit: you can bet your whole balance. This is just the largest whole
+  // number JavaScript can count exactly, so huge bets never round wrong.
+  maxBet: Number.MAX_SAFE_INTEGER,
 
   // Velvet Lottery: one winner takes the prize. Drawn every week when Sunday ends (UTC),
   // which is Sunday evening in the US. The offset is what makes the week end on a Sunday.
