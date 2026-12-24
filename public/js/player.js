@@ -20,12 +20,13 @@ export async function renderPlayer(root, name, { state, ctx, gameName, gameIcon,
   const el = html(`<div>
     <div class="panel profile-head player-head">
       <div class="big-avatar ${ui.frameClass(p.frame)}">${esc(p.avatar)}</div>
-      <div class="grow"><h1 style="margin:0">${ui.who(p, { avatar: false, link: false })} <em class="lvl big">Lv ${p.level}</em></h1>
-        <div class="muted">${p.online ? '<span class="win">● Online now</span> · ' : ''}Member since ${new Date(p.createdAt).toLocaleDateString()}${p.favoriteGame ? ` · Favorite game: ${gameIcon(p.favoriteGame)} ${esc(gameName(p.favoriteGame))}` : ''}</div></div>
+      <div class="grow"><h1 style="margin:0">${ui.who(p, { avatar: false, link: false })} ${ui.titleTag(p.title, true)} <em class="lvl big">Tier ${p.level}${p.gold ? ' · Gold' : ''}</em></h1>
+        <div class="muted">${p.online ? '<span class="win">● Online now</span> · ' : ''}Member since ${new Date(p.createdAt).toLocaleDateString()}${p.favoriteGame ? ` · Favorite game: ${gameIcon(p.favoriteGame)} ${esc(gameName(p.favoriteGame))}` : ''}</div>
+        ${(p.past || []).map((x) => `<div class="muted" style="font-size:.85rem;margin-top:4px">🎖️ ${esc(x.name)}: ${x.rank ? `finished <b>#${fmt(x.rank)}</b> of ${fmt(x.of)}` : 'played'} · ${fmt(x.balance)} ${esc(cfg.currencyShort)}</div>`).join('')}</div>
       <div class="row" id="acts"></div>
     </div>
     <div class="stat-strip">
-      <div class="stat"><div class="k">Level</div><div class="v">⭐ ${p.level}</div></div>
+      <div class="stat"><div class="k">Season tier</div><div class="v">${ui.glyph('❄️')} ${p.level}</div></div>
       <div class="stat"><div class="k">Rounds</div><div class="v">${fmt(s.rounds)}</div></div>
       <div class="stat"><div class="k">Win rate</div><div class="v">${winRate}%</div></div>
       <div class="stat"><div class="k">Biggest win</div><div class="v gold">${fmt(s.biggestWin)}</div></div>

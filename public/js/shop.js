@@ -1,4 +1,5 @@
-// Shop page: spend fictional VB on avatar frames, name colors and rare avatars.
+// Shop page: spend fictional VB on avatar frames, name colors, rare avatars and titles.
+// Season Pass items are shown too: they can't be bought, only earned on the pass.
 import { api } from './api.js';
 import { sound } from './sound.js';
 import * as ui from './ui.js';
@@ -7,6 +8,7 @@ import { esc, fmt, html } from './ui.js';
 const SECTIONS = [
   ['frame', '🖼️ Avatar frames', 'A ring around your avatar everywhere you appear: leaderboards, live tables, duels and friends lists.'],
   ['color', '🎨 Name colors', 'Make your name stand out.'],
+  ['title', '🏷️ Titles', 'A title shown with your name on your profile and the leaderboard.'],
   ['avatar', '🐾 Rare avatars', 'Unlock avatars that aren\'t in the free set. Switch any time from Profile → Settings.'],
 ];
 
@@ -25,29 +27,35 @@ export async function renderShop(root, { state, setBalance, showUnlocked, onChan
   root.innerHTML = '';
   root.append(el);
 
-  function me(over = {}) { return { username: state.user.username, avatar: s.avatar, level: state.user.level, frame: s.frame, color: s.color, ...over }; }
+  const nameOf = (id) => (id ? items.find((i) => i.id === id)?.name || null : null);
+  function me(over = {}) { return { username: state.user.username, avatar: s.avatar, level: state.user.level, frame: s.frame, color: s.color, title: nameOf(s.title), ...over }; }
 
+  // Hall of Fame titles only show for players who have them.
+  const visible = (it) => !it.hall || s.owned.includes(it.id);
   function card(it) {
     const owned = s.owned.includes(it.id);
-    const locked = it.minLevel && s.level < it.minLevel;
+    const earned = it.pass || it.hall; // not for sale
+    const locked = !earned && it.minLevel && s.level < it.minLevel;
     const equipped = it.slot === 'avatar' ? s.avatar === it.value : s[it.slot] === it.id;
-    const preview = it.slot === 'avatar' ? me({ avatar: it.value }) : me({ [it.slot]: it.id });
+    const preview = it.slot === 'avatar' ? me({ avatar: it.value }) : it.slot === 'title' ? me({ title: it.name }) : me({ [it.slot]: it.id });
     let action;
     if (equipped) action = it.slot === 'avatar' ? '<span class="win">✔ In use</span>' : `<button class="btn btn-sm" data-unequip="${it.slot}">Take off</button>`;
     else if (owned) action = `<button class="btn btn-sm btn-purple" data-equip="${it.id}">Use</button>`;
-    else if (locked) action = `<button class="btn btn-sm" disabled>🔒 Level ${it.minLevel}</button>`;
+    else if (it.pass) action = `<a class="btn btn-sm btn-pass" href="#/pass">${ui.glyph('❄️')} Tier ${it.passTier || '?'}${it.passTrack === 'gold' ? ' · Gold' : ''}</a>`;
+    else if (locked) action = `<button class="btn btn-sm" disabled>🔒 Tier ${it.minLevel}</button>`;
     else action = `<button class="btn btn-sm btn-primary" data-buy="${it.id}" ${s.balance < it.price ? 'disabled' : ''}>Buy · ${fmt(it.price)}</button>`;
+    const price = owned ? '<span class="muted">Owned</span>' : it.pass ? '<span class="muted">Season Pass</span>' : `<span class="gold">${fmt(it.price)} ${esc(cur)}</span>`;
     return `<div class="shop-card ${owned ? 'owned' : ''} ${equipped ? 'equipped' : ''} ${locked ? 'locked' : ''}">
-      <div class="shop-pv">${it.slot === 'avatar' ? `<span class="wav big ${ui.frameClass(s.frame)}">${esc(it.value)}</span>` : ui.who(preview, { link: false })}</div>
+      <div class="shop-pv">${it.slot === 'avatar' ? `<span class="wav big ${ui.frameClass(s.frame)}">${esc(it.value)}</span>` : ui.who(preview, { link: false, title: it.slot === 'title' })}</div>
       <b>${esc(it.name)}</b>${it.desc ? `<small class="muted">${esc(it.desc)}</small>` : ''}
-      <div class="shop-foot">${owned ? '<span class="muted">Owned</span>' : `<span class="gold">${fmt(it.price)} ${esc(cur)}</span>`}${action}</div></div>`;
+      <div class="shop-foot">${price}${action}</div></div>`;
   }
 
   function draw() {
     $('#sb').textContent = fmt(s.balance);
-    $('#preview').innerHTML = `<div class="shop-me"><span class="wav huge ${ui.frameClass(s.frame)}">${esc(s.avatar)}</span><div>${ui.who(me(), { avatar: false, link: false, level: true })}<br><small class="muted">This is how other players see you</small></div></div>`;
+    $('#preview').innerHTML = `<div class="shop-me"><span class="wav huge ${ui.frameClass(s.frame)}">${esc(s.avatar)}</span><div>${ui.who(me(), { avatar: false, link: false, level: true, title: true })}<br><small class="muted">This is how other players see you</small></div></div>`;
     $('#sections').innerHTML = SECTIONS.map(([slot, title, sub]) => `<div class="section-title"><h2>${title}</h2></div><p class="muted" style="margin-top:-6px">${sub}</p>
-      <div class="shop-grid">${items.filter((i) => i.slot === slot).map(card).join('')}</div>`).join('');
+      <div class="shop-grid">${items.filter((i) => i.slot === slot && visible(i)).map(card).join('')}</div>`).join('');
   }
   function $(sel) { return el.querySelector(sel); }
   draw();

@@ -25,6 +25,9 @@ import scratch from './games/scratch.js';
 import fish from './games/fish.js';
 import penalty from './games/penalty.js';
 import dragontiger from './games/dragontiger.js';
+import sicbo from './games/sicbo.js';
+import darts from './games/darts.js';
+import reddog from './games/reddog.js';
 import liveCrash from './games/live-crash.js';
 import liveRoulette from './games/live-roulette.js';
 import duels from './games/duels.js';
@@ -42,12 +45,17 @@ import { renderShop } from './shop.js';
 import { renderPlayer } from './player.js';
 import { renderAdmin } from './admin.js';
 import { renderLottery, lobbyTicket, loadLottery, watchLottery } from './lottery.js';
+import { renderPass, renderHall, seasonWelcome, seasonLeft } from './pass.js';
+import { initChat, chatSession, chatPreview } from './chat.js';
+import { showRules, renderHelp, rtpText } from './help.js';
 
-const GAMES = [fish, penalty, chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
+const GAMES = [sicbo, darts, reddog, fish, penalty, chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
+const NEW_GAMES = new Set(['sicbo', 'darts', 'reddog']);
 const LIVE_GAMES = [pokerRoom, sports, horses, liveCrash, liveBlackjack, liveRoulette, duels];
 const GAME_BY_ID = Object.fromEntries([...GAMES, ...LIVE_GAMES].map((g) => [g.id, g]));
 // History rows that aren't games.
-const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT', cashback: 'VIP Cashback', lottery: 'Velvet Lottery', liveholdem: "Live Hold'em" };
+const EXTRA_NAMES = { gift: 'Gift', bonuswheel: 'Bonus Wheel', daily: 'Daily reward', refill: 'Refill', jackpot: 'JACKPOT', cashback: 'VIP Rakeback', lottery: 'Velvet Lottery', liveholdem: "Live Hold'em", pass: 'Season Pass', season: 'New season' };
+const rakePct = (r) => `${+(r * 100).toFixed(2)}%`;
 
 const state = { user: null, config: null, cleanup: null, shownBalance: 0 };
 const view = $('#view');
@@ -57,6 +65,8 @@ let balAnim = null;
 function setBalance(n, animate = true) {
   const target = Math.floor(n);
   if (state.user) state.user.balance = target;
+  // The lobby's big balance and stats strip follow along (gifts and rain arrive while you sit there).
+  $$('[data-live-balance]').forEach((x) => (x.textContent = fmt(target)));
   const el = $('#balance-amount');
   const from = state.shownBalance;
   state.shownBalance = target;
@@ -94,35 +104,43 @@ function showProgress(res) {
   if (!res) return;
   if (res.vipUp) {
     const v = res.vipUp;
-    if (state.user.vip) state.user.vip.tier = { id: v.id, name: v.name, icon: v.icon, cashback: v.cashback };
+    if (state.user.vip) state.user.vip.tier = { id: v.id, name: v.name, icon: v.icon, rake: v.rake };
     updateLevelChip();
     setTimeout(() => {
       sound.bigWin();
       ui.confetti(160);
-      ui.toast(`<b>VIP ${esc(v.name)} unlocked!</b><br><span class="muted">${v.bonus ? `+${fmt(v.bonus)} ${esc(state.config.currencyShort)} bonus · ` : ''}${Math.round(v.cashback * 100)}% cashback on losses</span>`, { icon: v.icon, type: 'gold', ms: 7000 });
+      ui.toast(`<b>VIP ${esc(v.name)} unlocked!</b><br><span class="muted">${v.bonus ? `+${fmt(v.bonus)} ${esc(state.config.currencyShort)} bonus · ` : ''}${rakePct(v.rake)} rakeback on every bet</span>`, { icon: v.icon, type: 'gold', ms: 7000 });
     }, 600);
   }
-  if (res.levelUp) {
-    state.user.level = res.levelUp.level;
-    sound.bigWin();
-    ui.confetti(120);
-    ui.toast(`<b>Level up! You're now level ${res.levelUp.level}</b><br><span class="muted">+${fmt(res.levelUp.reward)} ${state.config.currencyShort} reward</span>`, { icon: '⭐', type: 'gold', ms: 6000 });
-    updateLevelChip();
-  }
+  if (res.tierUp) showTierUp(res.tierUp);
   for (const t of res.tasksCompleted || []) {
     ui.toast(`<b>Task complete!</b><br><span class="muted">${esc(t.text)} · claim +${fmt(t.reward)} on the <a href="#/rewards">Rewards</a> page</span>`, { icon: '✅', type: 'success', ms: 6000 });
     state.user.tasksClaimable = true;
   }
   if (res.tasksCompleted && res.tasksCompleted.length) updateRewardsDot();
 }
-const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.levelUp ? res.levelUp.reward : 0) + (res.vipUp ? res.vipUp.bonus : 0);
+const bonusTotal = (res) => (res.unlocked || []).reduce((a, d) => a + d.reward, 0) + (res.vipUp ? res.vipUp.bonus : 0);
+
+// A new Season Pass tier (or a bonus tier after 50): its rewards wait on the Pass page.
+function showTierUp(t) {
+  state.user.level = t.tier;
+  if (state.user.pass) { state.user.pass.tier = t.tier; state.user.pass.ready = (state.user.pass.ready || 0) + 1; }
+  sound.bigWin();
+  ui.confetti(120);
+  const msg = t.bonus ? `<b>Bonus tier ${fmt(t.bonus)}!</b><br><span class="muted">A bonus reward is waiting on the <a href="#/pass">Season Pass</a></span>`
+    : `<b>Tier ${t.tier} reached!</b><br><span class="muted">New rewards are waiting on the <a href="#/pass">Season Pass</a></span>`;
+  ui.toast(msg, { icon: '❄️', type: 'gold', ms: 6000 });
+  updateLevelChip();
+  updateRewardsDot();
+}
 
 function updateLevelChip() {
   const el = $('#level-chip');
   if (el && state.user) {
     const t = state.user.vip?.tier;
-    el.textContent = (t ? t.icon + ' ' : '') + 'Lv ' + (state.user.level || 1);
-    el.title = t ? `VIP ${t.name} · level ${state.user.level || 1}` : 'Your level';
+    el.textContent = (t ? t.icon + ' ' : '') + 'Tier ' + (state.user.level || 1);
+    el.title = `Season Pass tier ${state.user.level || 1}${t ? ` · VIP ${t.name}` : ''}`;
+    el.classList.toggle('ready', !!state.user.pass?.ready);
   }
   const a = $('#admin-link');
   if (a) a.hidden = !state.user?.isAdmin;
@@ -170,6 +188,8 @@ live.on('banned', (msg) => showBanned(msg.ban));
 function updateRewardsDot() {
   const dot = $('#rewards-dot');
   if (dot) dot.hidden = !state.user?.tasksClaimable;
+  const pd = $('#pass-dot');
+  if (pd) pd.hidden = !state.user?.pass?.ready;
 }
 function updateNavAvatar() {
   const a = $('#nav-avatar');
@@ -360,13 +380,14 @@ function maybeOfferRefill() {
   ui.toast(`Running low? <a href="#/">Grab a free +${fmt(state.config.refill.amount)} refill in the Lobby</a>${state.user.bonusWheel?.available ? ' or <a href="#/rewards">spin the Bonus Wheel</a>' : ''}`, { icon: '🪙', ms: 6000 });
 }
 
-// Someone sent you VB.
+// Someone sent you VB, or you caught some of a rain in the chat.
 live.on('gift', (msg) => {
   if (!state.user) return;
   setBalance(msg.balance);
   sound.coin();
   ui.confetti(60);
-  ui.toast(`<b>${esc(msg.from.username)}</b> sent you <b class="gold">${fmt(msg.amount)} ${esc(state.config.currencyShort)}</b>! 🎁`, { icon: esc(msg.from.avatar), type: 'gold', ms: 7000 });
+  const amt = `<b class="gold">${fmt(msg.amount)} ${esc(state.config.currencyShort)}</b>`;
+  ui.toast(msg.rain ? `You caught ${amt} from <b>${esc(msg.from.username)}</b>'s rain!` : `<b>${esc(msg.from.username)}</b> sent you ${amt}! 🎁`, { icon: msg.rain ? '☔' : esc(msg.from.avatar), type: 'gold', ms: 7000 });
 });
 
 // Send-VB dialog, used from profiles and the Friends page.
@@ -418,8 +439,9 @@ async function claimDaily() {
     updateDailyIndicator();
     await ui.modal({
       icon: '🎁', title: `+${fmt(res.reward)} ${state.config.currencyShort}!`,
-      body: `<p>Daily reward claimed. Streak: <b>${res.user.daily.streak} day${res.user.daily.streak === 1 ? '' : 's'}</b> 🔥</p><p class="muted">Come back tomorrow to grow your streak (bigger rewards up to day ${7}).</p>`,
+      body: `<p>Daily reward claimed. Streak: <b>${res.user.daily.streak} day${res.user.daily.streak === 1 ? '' : 's'}</b> 🔥${res.xp ? `<br><span class="xp-chip">+${fmt(res.xp)} Pass XP</span>` : ''}</p><p class="muted">Come back tomorrow to grow your streak (bigger rewards up to day ${7}).</p>`,
     });
+    if (res.tierUp) showTierUp(res.tierUp);
     showUnlocked(res.unlocked);
     if (location.hash === '' || location.hash === '#/') render();
   } catch (e) { ui.toastError(e); }
@@ -436,7 +458,8 @@ function renderAuth() {
       <h1>Velvet Casino</h1>
       <p>${GAMES.length + LIVE_GAMES.length} casino-style games (including live multiplayer with friends), daily tasks, achievements and leaderboards, all played with <b class="gold">${esc(cfg.currencyName)}</b>,
         a <b>100% fictional</b> currency. No real money, no purchases, no prizes. Just for fun.</p>
-      <p class="muted" style="font-size:.9rem;margin-top:18px">Every new player starts with ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)}. Ages ${cfg.minAge}+.</p>
+      <p class="mq-season" style="margin-top:14px">${ui.glyph('❄️')} Season ${cfg.season.id} · ${esc(cfg.season.name)} is live</p>
+      <p class="muted" style="font-size:.9rem;margin-top:10px">Every new player starts with ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)} and a free 50-tier Season Pass. Ages ${cfg.minAge}+.</p>
     </div>
     <div class="panel auth-card">
       <div class="seg" role="tablist"><button class="on" data-m="login">Log in</button><button data-m="register">Create account</button></div>
@@ -481,6 +504,7 @@ function renderAuth() {
         ui.toast(`Welcome, ${esc(res.user.username)}! You received ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)}.`, { icon: '🎉', type: 'gold' });
       }
       if (location.hash === '' || location.hash === '#/') render(); else location.hash = '#/';
+      if (res.user.welcome) setTimeout(() => seasonWelcome(state), 900);
     } catch (ex) {
       err.textContent = ex.message;
     } finally { btn.disabled = false; }
@@ -491,15 +515,36 @@ function renderAuth() {
 // Lobby filters. A game can be in more than one.
 const FILTERS = [
   ['all', 'All games'], ['live', 'Live', LIVE_GAMES.map((g) => g.id)],
-  ['cards', 'Cards', ['pokerroom', 'liveblackjack', 'blackjack', 'poker', 'baccarat', 'dragontiger', 'hilo']],
-  ['tables', 'Dice & wheels', ['roulette', 'liveroulette', 'dice', 'wheel']],
+  ['cards', 'Cards', ['pokerroom', 'liveblackjack', 'blackjack', 'poker', 'baccarat', 'dragontiger', 'reddog', 'hilo']],
+  ['tables', 'Dice & wheels', ['sicbo', 'roulette', 'liveroulette', 'dice', 'wheel', 'darts']],
   ['risk', 'Cash out in time', ['penalty', 'crash', 'livecrash', 'mines', 'tower', 'chicken', 'pump', 'hilo']],
   ['skill', 'Action', ['fish', 'penalty', 'chicken', 'pump', 'horses', 'livecrash']],
-  ['quick', 'Quick play', ['slots', 'plinko', 'scratch', 'keno', 'limbo', 'dice', 'coinflip', 'duel']],
+  ['quick', 'Quick play', ['darts', 'slots', 'plinko', 'scratch', 'keno', 'limbo', 'dice', 'coinflip', 'sicbo', 'duel']],
 ];
+// Favourite games (the star on tiles and game pages), saved on the account.
+const isFav = (id) => (state.user?.favs || []).includes(id);
+async function toggleFav(id) {
+  const on = !isFav(id);
+  try {
+    const r = await api.post('/api/prefs/fav', { id, on });
+    state.user.favs = r.favs;
+    sound.click();
+    $$(`[data-fav="${id}"]`).forEach((b) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    ui.toast(on ? `<b>${esc(GAME_BY_ID[id].name)}</b> added to your favorites.` : `<b>${esc(GAME_BY_ID[id].name)}</b> removed from your favorites.`, { icon: '⭐', ms: 2200 });
+  } catch (e) { ui.toastError(e); }
+}
+const favBtn = (id, cls = 'gc-fav') => `<span class="${cls} ${isFav(id) ? 'on' : ''}" role="button" tabindex="0" aria-pressed="${isFav(id)}" aria-label="Favorite" title="Favorite" data-fav="${id}">${icon('star')}</span>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-fav]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleFav(b.dataset.fav);
+}, true);
+document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.fav) { e.preventDefault(); toggleFav(e.target.dataset.fav); } });
 const miniArt = (g) => `<span class="mini-art" style="${artColors(g.id)}">${art(g.id)}</span>`;
 const gameTile = (g, tag, resume = false, live = false, wide = false) => `<a class="gc ${live ? 'gc-live' : ''} ${wide ? 'wide' : ''}" href="#/play/${g.id}" data-id="${g.id}" style="${artColors(g.id)}">
-  <div class="gc-art">${art(g.id)}</div>${tag ? `<span class="gc-tag ${resume ? 'resume' : ''}">${tag}</span>` : ''}
+  <div class="gc-art">${art(g.id)}</div>${tag ? `<span class="gc-tag ${resume ? 'resume' : tag === 'New' ? 'new' : ''}">${tag}</span>` : ''}${favBtn(g.id)}
   <div class="gc-text"><h3>${g.name}</h3>${live ? `<div class="gc-live-text" data-live="${g.id}">${liveCount(g.id)}</div>` : ''}<p>${g.desc}</p></div></a>`;
 
 const gameName = (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].name : EXTRA_NAMES[id] || id);
@@ -523,29 +568,41 @@ function liveCount(id) {
 }
 
 const WIDE = new Set(['fish', 'penalty', 'slots', 'pokerroom']); // the headliners get a double-width tile
+// A row of small tiles (recently played, favorites). Nothing at all when the row would be empty.
+const miniTile = (g) => `<a class="gc gc-mini" href="#/play/${g.id}" data-id="${g.id}" style="${artColors(g.id)}"><div class="gc-art">${art(g.id)}</div>${favBtn(g.id)}<div class="gc-text"><h3>${g.name}</h3></div></a>`;
+const shelf = (title, sub, list) => (list.length ? `<section data-sec class="shelf"><div class="section-title"><h2>${title}</h2><span class="muted">${sub}</span></div><div class="gc-row">${list.map(miniTile).join('')}</div></section>` : '');
+// The last few chat messages, under the big-wins feed.
+function chatRows() {
+  const list = chatPreview(3);
+  return list.length ? list.map((m) => `<div class="lc-row" data-key="${esc(m.id)}">${ui.who(m.from)}<span class="lc-text">${esc(m.text)}</span></div>`).join('')
+    : '<p class="muted">Nobody has said anything yet. Say hi!</p>';
+}
 let curtainShown = false; // the curtain only opens once per visit
 async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
   const u = state.user;
   const cur = state.config.currencyShort;
   const net = u.net;
+  const recent = (u.recent || []).map((id) => GAME_BY_ID[id]).filter(Boolean);
+  const favs = (u.favs || []).map((id) => GAME_BY_ID[id]).filter(Boolean);
   const el = html(`<div class="lobby">
     <section class="marquee ${curtainShown ? '' : 'opening'}">
       <div class="mq-curtain l"></div><div class="mq-curtain r"></div><div class="mq-valance"></div>
       <div class="mq-inner">
+        <a class="mq-season" href="#/pass">${ui.glyph('❄️')} Season ${u.season.id} · ${esc(u.season.name)} <em data-season-left>${u.season.ended ? 'season over' : 'ends in ' + seasonLeft(u.season.endsAt)}</em></a>
         <p class="mq-hi">Welcome back, <b>${esc(u.username)}</b></p>
         <h1 class="mq-label">Your balance</h1>
-        <div class="mq-amt"><b>${fmt(u.balance)}</b><span>${esc(cur)}</span></div>
+        <div class="mq-amt"><b data-live-balance>${fmt(u.balance)}</b><span>${esc(cur)}</span></div>
         <p class="mq-sub">Play money only: ${esc(state.config.currencyName)} have no cash value.</p>
         <div class="row" id="hero-actions"></div>
       </div>
     </section>
     <div class="ledger">
-      <div><span>Balance</span><b class="gold">${fmt(u.balance)}</b></div>
+      <div><span>Balance</span><b class="gold" data-live-balance>${fmt(u.balance)}</b></div>
       <div><span>Rounds</span><b>${fmt(u.stats.rounds)}</b></div>
       <div><span>Net result</span><b class="${net >= 0 ? 'win' : 'loss'}">${fmtSigned(net)}</b></div>
       <div><span>Biggest win</span><b>${fmt(u.stats.biggestWin)}</b></div>
-      <a href="#/rewards"><span>Level ${u.level}</span><div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></a>
+      <a href="#/pass"><span>Pass tier ${u.level}</span><div class="xpbar"><i style="width:${Math.min(100, (u.xp / u.xpToNext) * 100)}%"></i></div></a>
       <a href="#/rewards"><span>Tasks</span><b class="${u.tasksClaimable ? 'gold' : ''}">${u.tasksClaimable ? 'Claim now' : 'View'}</b></a>
     </div>
     <div id="lobby-lottery">${lobbyTicket(cur)}</div>
@@ -553,16 +610,21 @@ async function renderLobby(root) {
       <div class="finder-tabs" role="tablist">${FILTERS.map(([id, label]) => `<button role="tab" data-f="${id}" aria-selected="${id === 'all'}">${label}</button>`).join('')}</div>
       <label class="finder-search">${icon('search')}<input type="search" placeholder="Search games" aria-label="Search games"></label>
     </div>
+    ${shelf('Jump back in', 'Games you played last', recent)}
+    ${shelf('Your favorites', 'Star any game to keep it here', favs)}
     <section data-sec>
       <div class="section-title"><h2>Live tables</h2><span class="muted" id="lobby-online"><span class="live-dot"></span><b>${liveState.online || 1}</b> online</span></div>
       <div class="live-layout">
         <div class="gc-grid gc-grid-live">${LIVE_GAMES.map((g) => gameTile(g, '', false, true, WIDE.has(g.id))).join('')}</div>
-        <div class="panel feed"><h3>Latest big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
+        <div class="live-side">
+          <div class="panel feed"><h3>Latest big wins</h3><div id="feed">${liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>'}</div></div>
+          <div class="panel lobby-chat"><div class="lc-head"><h3>${icon('chat')} Live chat</h3><button class="btn btn-sm btn-primary" data-open-chat>Open chat</button></div><div id="lchat">${chatRows()}</div></div>
+        </div>
       </div>
     </section>
     <section data-sec>
-      <div class="section-title"><h2>House games</h2><span class="muted">${GAMES.length} games</span></div>
-      <div class="gc-grid">${GAMES.map((g) => (u.active.includes(g.id) ? gameTile(g, 'In progress', true, false, WIDE.has(g.id)) : gameTile(g, ['fish', 'penalty'].includes(g.id) ? 'New' : '', false, false, WIDE.has(g.id)))).join('')}</div>
+      <div class="section-title"><h2>House games</h2><span class="muted">${GAMES.length} games · <a href="#/help/odds">odds for every game</a></span></div>
+      <div class="gc-grid">${GAMES.map((g) => (u.active.includes(g.id) ? gameTile(g, 'In progress', true, false, WIDE.has(g.id)) : gameTile(g, NEW_GAMES.has(g.id) ? 'New' : '', false, false, WIDE.has(g.id)))).join('')}</div>
     </section>
     <p class="muted finder-none" hidden>No games match that. Try another word or pick "All games".</p></div>`);
   const opening = !curtainShown;
@@ -599,11 +661,14 @@ async function renderLobby(root) {
     $$('[data-live]', el).forEach((x) => (x.textContent = liveCount(x.dataset.live)));
     $('#lobby-online b', el).textContent = liveState.online || 1;
     ui.swapList($('#feed', el), liveState.feed.length ? liveState.feed.slice(0, 8).map(feedRow).join('') : '<p class="muted">Big wins from every player show up here.</p>');
+    ui.swapList($('#lchat', el), chatRows());
   };
   refreshLive();
-  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello'].map((t) => live.on(t, refreshLive));
+  const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'chat'].map((t) => live.on(t, refreshLive));
   state.cleanup = () => { offs.forEach((f) => f()); stopVelvet(); io.disconnect(); };
   const actions = $('#hero-actions', el);
+  const ready = u.pass?.ready || 0;
+  actions.append(html(`<a class="btn btn-pass btn-lg" href="#/pass">${ui.glyph('❄️')} Season Pass · Tier ${u.level}${ready ? `<span class="n">${ready > 99 ? '99+' : ready}</span>` : ''}</a>`));
   if (u.daily.available) {
     const b = html(`<button class="btn btn-primary btn-lg">Claim daily +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
     b.onclick = claimDaily;
@@ -627,7 +692,7 @@ async function renderLobby(root) {
   }
 }
 
-// One row per game (live tables included), then jackpots, lottery and cashback, so the rows add up to the net result.
+// One row per game (live tables included), then jackpots, lottery and rakeback, so the rows add up to the net result.
 function statRows(s) {
   const none = { rounds: 0, wagered: 0, won: 0 };
   const ids = [...new Set([...GAMES.map((g) => g.id), ...LIVE_GAMES.map((g) => g.id), ...Object.keys(s.perGame)])];
@@ -640,9 +705,9 @@ function statRows(s) {
 
 // ----------------------------- Leaderboard -----------------------------------
 async function renderLeaderboard(root, type = 'balance') {
-  const types = { balance: 'Top balance', level: 'Level', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
+  const types = { balance: 'Top balance', level: 'Season tier', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
   const el = html(`<div><div class="section-title" style="margin-top:0"><h1>Leaderboard</h1><span class="muted lb-rank"></span></div>
-    <div class="tabs">${Object.entries(types).map(([k, v]) => `<button class="btn btn-sm ${k === type ? 'btn-primary' : ''}" data-t="${k}">${v}</button>`).join('')}</div>
+    <div class="tabs">${Object.entries(types).map(([k, v]) => `<button class="btn btn-sm ${k === type ? 'btn-primary' : ''}" data-t="${k}">${v}</button>`).join('')}<a class="btn btn-sm" href="#/hall">${ui.glyph('⭐')} Season 1 Hall of Fame</a></div>
     <div class="panel table-wrap"><div class="spinner"></div></div></div>`);
   root.append(el);
   $$('.tabs button', el).forEach((b) => b.addEventListener('click', () => { root.innerHTML = ''; renderLeaderboard(root, b.dataset.t); }));
@@ -651,13 +716,14 @@ async function renderLeaderboard(root, type = 'balance') {
     $('.lb-rank', el).textContent = `Your rank: #${data.myRank} of ${data.players}`;
     $('.table-wrap', el).innerHTML = `<table class="table"><thead><tr><th>#</th><th>Player</th><th style="text-align:right">${types[type]}</th></tr></thead><tbody>
       ${data.rows.map((r, i) => `<tr class="${r.username === data.me ? 'me' : ''}"><td><span class="rank r${i + 1}">${i + 1}</span></td>
-        <td>${ui.who(r)}${r.vip ? ` <span class="vip-badge vip-${esc(r.vip.id)}" title="VIP ${esc(r.vip.name)}">${r.vip.icon}</span>` : ''}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
-        <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? '⭐ ' : ''}${fmt(r.value)}</td></tr>`).join('')}
+        <td>${ui.who(r, { title: true })}${r.vip ? ` <span class="vip-badge vip-${esc(r.vip.id)}" title="VIP ${esc(r.vip.name)}">${r.vip.icon}</span>` : ''}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
+        <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? 'Tier ' : ''}${fmt(r.value)}</td></tr>`).join('')}
       </tbody></table>`;
   } catch (e) { $('.table-wrap', el).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
 }
 
 // ------------------------------- Profile -------------------------------------
+const titleName = (id) => (id ? (state.config.shop || []).find((i) => i.id === id)?.name || null : null);
 async function renderProfile(root, tab = 'stats') {
   try { state.user = (await api.get('/api/me')).user; } catch { /* cached */ }
   const u = state.user;
@@ -666,8 +732,8 @@ async function renderProfile(root, tab = 'stats') {
   const el = html(`<div>
     <div class="panel profile-head">
       <div class="big-avatar ${ui.frameClass(u.cosmetics?.frame)}">${esc(u.avatar)}</div>
-      <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
-        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · ${ui.glyph('🔥')} ${u.daily.streak}-day streak${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
+      <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> ${ui.titleTag(titleName(u.cosmetics?.title), true)} <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
+        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · ${ui.glyph('🔥')} ${u.daily.streak}-day streak · <a href="#/pass">${ui.glyph('❄️')} Pass tier ${u.level}${u.pass?.gold ? ' · Gold' : ''}</a>${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
       <div class="balance" style="min-width:auto"><span class="coin">${esc(cfg.currencyShort)}</span><span class="amount">${fmt(u.balance)}</span></div>
     </div>
     <div class="tabs" style="margin-top:16px">
@@ -697,7 +763,10 @@ async function renderProfile(root, tab = 'stats') {
           return `<tr><td>${g ? miniArt(g) : ''}${esc(gameName(id))}</td><td>${p.rounds === undefined ? '' : fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
       <tr class="me"><td><b>Net result</b></td><td></td><td></td><td></td><td class="${net > 0 ? 'win' : net < 0 ? 'loss' : ''}"><b>${fmtSigned(net)}</b></td></tr>
         </tbody></table></div>
-        <p class="muted" style="font-size:.85rem">Net result is everything you won back minus everything you bet. Free rewards and gifts aren't counted, so it won't match your balance.</p></div>`));
+        <p class="muted" style="font-size:.85rem">Net result is everything you won back minus everything you bet this season. Free rewards and gifts aren't counted, so it won't match your balance.</p>
+      ${(u.past || []).map((p) => `<div class="panel past-card"><span class="big">🎖️</span><div class="grow"><b>${esc(p.name)}</b>
+        <div class="muted" style="font-size:.88rem">${p.rank ? `Finished <b>#${fmt(p.rank)}</b> of ${fmt(p.of)}` : 'Not ranked'} · final balance ${fmt(p.balance)} · level ${fmt(p.level)} · ${fmt(p.rounds)} rounds · biggest win ${fmt(p.biggestWin)}</div></div>
+        <a class="btn btn-sm" href="#/hall">Hall of Fame</a></div>`).join('')}</div>`));
   }
 
   if (tab === 'achievements') {
@@ -782,10 +851,11 @@ async function render() {
   if (state.cleanup) { try { state.cleanup(); } catch { /* ignore */ } state.cleanup = null; }
   view.innerHTML = '';
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
-  if (!state.user) { live.disconnect(); return renderAuth(); }
+  if (!state.user) { chatSession(); live.disconnect(); return renderAuth(); }
 
   live.connect();
   $('#nav').hidden = false;
+  chatSession();
   updateNavAvatar();
   updateDailyIndicator();
   updateLevelChip();
@@ -794,7 +864,8 @@ async function render() {
   askMotion();
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   const page = parts[0] || 'lobby';
-  $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (page === 'play' || page === 'lottery' ? 'lobby' : page)));
+  const navFor = { play: 'lobby', lottery: 'lobby', hall: 'leaderboard', help: '' };
+  $$('.nav-links a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (navFor[page] || page)));
   window.scrollTo({ top: 0 });
 
   if (page === 'play' && GAME_BY_ID[parts[1]]) {
@@ -802,6 +873,14 @@ async function render() {
     document.title = `${g.name} · Velvet Casino Arcade`;
     playing = makeCtx();
     state.cleanup = g.mount(view, playing) || null;
+    // Every game page: how to play (with its odds) and the favorite star.
+    const head = $('.game-head', view);
+    if (head) {
+      const rtp = rtpText(g.id, state.config);
+      head.append(html(`<div class="gh-tools">${rtp && /\d/.test(rtp) ? `<span class="gh-rtp" title="Return to player">RTP ${esc(rtp)}</span>` : ''}
+        <button class="btn btn-sm gh-info" title="How to play">${icon('info')}<span>How to play</span></button>${favBtn(g.id, 'btn btn-sm gh-fav')}</div>`));
+      $('.gh-info', head).addEventListener('click', () => { sound.click(); showRules(g, state.config); });
+    }
     return;
   }
   document.title = 'Velvet Casino Arcade: Play-Money Games';
@@ -834,10 +913,21 @@ async function render() {
   }
   if (page === 'rewards') {
     return renderRewards(root, {
-      state, setBalance, showUnlocked, trackRound,
+      state, setBalance, showUnlocked, trackRound, showProgress,
       onChange: () => { updateRewardsDot(); updateLevelChip(); },
       claimDaily,
     });
+  }
+  if (page === 'pass') {
+    document.title = 'Season Pass · Velvet Casino Arcade';
+    const cleanup = await renderPass(root, { state, setBalance, showUnlocked, onChange: () => { updateRewardsDot(); updateLevelChip(); updateNavAvatar(); } });
+    if (root.isConnected) state.cleanup = cleanup; else cleanup();
+    return;
+  }
+  if (page === 'hall') return renderHall(root, { state });
+  if (page === 'help') {
+    document.title = 'Help center · Velvet Casino Arcade';
+    return renderHelp(root, { state, tab: parts[1], games: GAMES, liveGames: LIVE_GAMES });
   }
   return renderLobby(root);
 }
@@ -904,6 +994,8 @@ async function boot() {
     return;
   }
   $$('[data-cur-name]').forEach((x) => (x.textContent = state.config.currencyName));
+  $$('[data-year]').forEach((x) => (x.textContent = new Date().getFullYear()));
+  initChat({ state, setBalance, showUnlocked, sendGift, gameName, isGame: (id) => !!GAME_BY_ID[id] });
   $('#balance .coin').textContent = state.config.currencyShort;
   $('#sound-btn').innerHTML = icon(sound.enabled ? 'sound' : 'mute');
   $('#sound-btn').addEventListener('click', toggleSound);
@@ -920,8 +1012,9 @@ async function boot() {
     if (e.data?.banned) { window.addEventListener('hashchange', render); return showBanned(e.data.banned); }
   }
   window.addEventListener('hashchange', navigate);
-  render();
-  if (state.user?.daily.available) setTimeout(() => ui.toast(`Your daily reward is ready! Tap ${ui.glyph('🎁')} to claim.`, { icon: '🎁', type: 'gold', ms: 5000 }), 800);
+  await render();
+  if (state.user?.welcome) setTimeout(() => seasonWelcome(state), 900);
+  else if (state.user?.daily.available) setTimeout(() => ui.toast(`Your daily reward is ready! Tap ${ui.glyph('🎁')} to claim.`, { icon: '🎁', type: 'gold', ms: 5000 }), 800);
 }
 
 boot();

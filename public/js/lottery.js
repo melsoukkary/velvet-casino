@@ -6,7 +6,7 @@ import * as ui from './ui.js';
 import { $, $$, esc, fmt, html } from './ui.js';
 import { live } from './live.js';
 
-const GAME = { id: 'lottery', name: 'Velvet Lottery', desc: 'One ticket wins the whole prize. Buy as many as you like before the draw.' };
+const GAME = { id: 'lottery', name: 'Velvet Lottery', desc: 'Every ticket grows the pot, and one ticket wins all of it. Buy as many as you like before the draw.' };
 let data = null; // latest state from the server
 let endsAt = 0;
 const watchers = new Set();
@@ -30,7 +30,8 @@ const FIELDS = {
   sold: () => fmt(data.sold),
   players: () => fmt(data.players),
   mine: () => fmt(data.mine),
-  have: () => (data.mine ? `You have ${plural(data.mine, 'ticket')}` : 'You have no tickets yet'),
+  have: () => (data.mine ? `You have ${plural(data.mine, 'ticket')}${data.free ? ` (${fmt(data.free)} free)` : ''}` : 'You have no tickets yet'),
+  pot: () => fmt(data.prize),
   chance,
   when: () => `${every(data.everyMs)} at ${new Date(Math.round(endsAt / 60000) * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} your time`,
 };
@@ -55,15 +56,15 @@ export async function loadLottery() {
   set(r.lottery);
   return r;
 }
-live.on('lottery', (msg) => { if (data && msg.round === data.round) set({ sold: msg.sold, players: msg.players, remaining: msg.remaining }); });
+live.on('lottery', (msg) => { if (data && msg.round === data.round) set({ sold: msg.sold, players: msg.players, remaining: msg.remaining, ...(msg.pot ? { prize: msg.pot } : {}) }); });
 
 // The printed ticket. Used big on the page and as a banner in the lobby.
-const ticket = (cur, side) => `<div class="lt-ticket"><div class="lt-main"><span class="lt-name">Velvet Lottery</span>
-  <b class="lt-prize">${fmt(data.prize)} <small>${esc(cur)}</small></b><span class="lt-line">One winner takes it all</span></div><div class="lt-stub">${side}</div></div>`;
+const ticket = (cur, side) => `<div class="lt-ticket"><div class="lt-main"><span class="lt-name">Velvet Lottery · Pot</span>
+  <b class="lt-prize"><span data-lt="pot">${fmt(data.prize)}</span> <small>${esc(cur)}</small></b><span class="lt-line">Grows with every ticket · one winner takes it all</span></div><div class="lt-stub">${side}</div></div>`;
 
 export function lobbyTicket(cur) {
   if (!data) return '';
-  return `<a class="lt-banner" href="#/lottery" aria-label="Velvet Lottery: ${fmt(data.prize)} ${esc(cur)} prize. Buy tickets">${ticket(cur, `<span>Next draw in</span><b class="lt-time" data-lt="time">${timeLeft()}</b>
+  return `<a class="lt-banner" href="#/lottery" aria-label="Velvet Lottery: ${fmt(data.prize)} ${esc(cur)} pot. Buy tickets">${ticket(cur, `<span>Next draw in</span><b class="lt-time" data-lt="time">${timeLeft()}</b>
     <span data-lt="have">${FIELDS.have()}</span><i class="lt-cta">Buy tickets · ${fmt(data.price)} ${esc(cur)} each</i>`)}</a>`;
 }
 
@@ -83,7 +84,7 @@ export async function renderLottery(root, { state, setBalance, trackRound }) {
     <button class="btn btn-primary btn-block" id="lt-buy"></button>
     <div style="margin:14px 0"><div class="info-line">Your tickets <b data-lt="mine"></b></div>
       <div class="info-line">Your chance right now <b data-lt="chance"></b></div></div>
-    <p class="muted" style="font-size:.8rem">Every ticket has the same chance. Your chance drops as other players buy more. Tickets can't be refunded, and all but one ticket lose.</p></div>`));
+    <p class="muted" style="font-size:.8rem">The pot starts at ${fmt(data.seed)} ${esc(cur)} and every ticket bought adds its full price. If nobody buys, it rolls over to the next draw. Every ticket has the same chance, so your chance drops as other players buy more. Free tickets from the Season Pass count as entries. Tickets can't be refunded, and all but one ticket lose.</p></div>`));
   stage.append(html(`<div class="lt-page">${ticket(cur, `<span>Draw closes in</span><b class="lt-time" data-lt="time"></b><span data-lt="when"></span>`)}
     <div class="lt-stats"><div><b data-lt="sold"></b><span>tickets sold</span></div><div><b data-lt="players"></b><span>players in</span></div><div><b data-lt="chance"></b><span>your chance</span></div></div>
     <div class="lt-past"></div></div>`));

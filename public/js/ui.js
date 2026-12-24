@@ -13,16 +13,19 @@ export const fmtSigned = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.ab
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A player's avatar (with shop frame) and name (with shop color), linking to their profile.
+// `level` adds their Season Pass tier, `title` their title.
 const cls = (prefix, id) => (id ? `${prefix} ${prefix}-${String(id).replace(/^[a-z]+_/, '').replace(/[^a-z0-9-]/g, '')}` : '');
 export const frameClass = (frame) => cls('fr', frame);
 export const colorClass = (color) => cls('nc', color);
-export function who(p, { link = true, avatar = true, level = false } = {}) {
+export const titleTag = (t, big = false) => (t ? `<em class="ttl ${/^Season \d/.test(t) ? 'hall' : ''} ${big ? 'big' : ''}">${esc(t)}</em>` : '');
+export function who(p, { link = true, avatar = true, level = false, title = false } = {}) {
   if (!p) return '';
   const av = avatar ? `<span class="wav ${frameClass(p.frame)}">${esc(p.avatar)}</span>` : '';
   const nm = `<b class="${colorClass(p.color)}">${esc(p.username)}</b>`;
-  const lv = level && p.level ? ` <em class="lvl">Lv ${p.level}</em>` : '';
+  const tt = title && p.title ? ' ' + titleTag(p.title) : '';
+  const lv = level && p.level ? ` <em class="lvl">Tier ${p.level}</em>` : '';
   const inner = `${av}${nm}`;
-  return (link && p.level !== 0 ? `<a class="who" href="#/u/${encodeURIComponent(p.username)}">${inner}</a>` : `<span class="who">${inner}</span>`) + lv;
+  return (link && p.level !== 0 ? `<a class="who" href="#/u/${encodeURIComponent(p.username)}">${inner}</a>` : `<span class="who">${inner}</span>`) + tt + lv;
 }
 
 export function html(str) {
@@ -37,7 +40,8 @@ const coinGlyph = '<img src="/vb.svg" alt="">';
 const GLYPHS = {
   '🪙': () => coinGlyph, '💰': () => coinGlyph, '💸': () => coinGlyph, '🎁': () => icon('gift'), '⭐': () => icon('rewards'), '✨': () => icon('motion'), '🎉': () => icon('motion'),
   '✅': () => icon('check'), '⚠️': () => icon('warn'), '⏰': () => icon('clock'), '⏳': () => icon('clock'), '↩️': () => icon('undo'), '👥': () => icon('friends'), '📨': () => icon('mail'),
-  '🔒': () => icon('lock'), '⛔': () => icon('ban'), '🛍️': () => icon('shop'), '🔥': () => icon('flame'), '🎡': () => art('wheel'), '⚔️': () => art('duel'), '🏟️': () => art('sports'), '🎯': () => art('limbo'), '🎟️': () => art('lottery'),
+  '🔒': () => icon('lock'), '⛔': () => icon('ban'), '🛍️': () => icon('shop'), '🔥': () => icon('flame'), '❄️': () => icon('pass'), '🎡': () => art('wheel'), '⚔️': () => art('duel'), '🏟️': () => art('sports'), '🎯': () => art('limbo'), '🎟️': () => art('lottery'),
+  '☔': () => icon('rain'), '💬': () => icon('chat'), '📌': () => icon('pin'), 'ℹ️': () => icon('info'), '⚖️': () => icon('scale'),
 };
 const GLYPH_TONE = { '✅': 'ok', '⚠️': 'warn', '⛔': 'stop' };
 export const glyph = (e) => (GLYPHS[e] ? `<span class="glyph ${GLYPH_TONE[e] || ''}" aria-hidden="true">${GLYPHS[e]()}</span>` : e);

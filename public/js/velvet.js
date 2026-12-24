@@ -1,6 +1,8 @@
 // The lobby stage: real-time velvet. A WebGL shader folds the cloth, lights it like velvet (bright at
 // grazing angles, dark face-on), opens it like a stage curtain and lets the pointer brush through it.
 // If WebGL isn't available the CSS curtains underneath simply stay visible.
+// Season 2 (Frostfall): midnight-blue velvet with gold trim, cold moonlight, falling snow and a
+// drift of snow along the bottom.
 import { reduced } from './fx.js';
 
 const VERT = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
@@ -24,16 +26,15 @@ void main(){
   vec2 uv=gl_FragCoord.xy/R;float y=1.-uv.y;float asp=R.x/R.y;float wide=1.;
   // Pointer pushes the cloth away from itself.
   vec2 d=vec2((uv.x-M.x)*asp,uv.y-M.y);float push=M.z*exp(-dot(d,d)*9.);
-  // Backdrop: warm spotlight on the stage.
+  // Backdrop: cold moonlight on the stage, with a faint aurora up high.
   vec2 c=vec2((uv.x-.5)*asp,uv.y-.56);
-  vec3 col=mix(vec3(.075,.016,.035),vec3(.38,.07,.13),exp(-dot(c,c)*2.1));
-  col+=vec3(1.,.72,.34)*exp(-dot(c*vec2(.8,1.5),c*vec2(.8,1.5))*4.2)*.17*O;
+  vec3 col=mix(vec3(.010,.022,.062),vec3(.09,.19,.42),exp(-dot(c,c)*2.1));
+  col+=vec3(.70,.86,1.)*exp(-dot(c*vec2(.8,1.5),c*vec2(.8,1.5))*4.2)*.16*O;
+  float au=sin(uv.x*asp*2.2+T*.18)*.5+.5;
+  col+=mix(vec3(.10,.55,.45),vec3(.35,.30,.85),au)*smoothstep(.55,.95,uv.y+.06*sin(uv.x*asp*3.+T*.25))*.16*O;
   // Light shafts sweeping slowly from above.
   for(int i=0;i<3;i++){float fi=float(i);float a=(fi-1.)*.42+sin(T*.22+fi*2.1)*.16;vec2 q=vec2((uv.x-.5)*asp-(fi-1.)*.5,1.18-uv.y);
-    float w=abs(q.x-q.y*a);col+=vec3(1.,.8,.5)*smoothstep(.17+q.y*.12,0.,w)*(1.-q.y*.72)*.085*O;}
-  // Dust in the light.
-  for(int i=0;i<3;i++){float fi=float(i);vec2 g=vec2(uv.x*asp,uv.y)*(7.+fi*5.)+vec2(sin(T*.1+fi)*.6,-T*(.10+fi*.05));vec2 id=floor(g),f=fract(g)-.5;float r=h(id+fi*17.);
-    vec2 o=vec2(h(id+3.1),h(id+7.7))-.5;col+=vec3(1.,.83,.5)*smoothstep(.055,0.,length(f-o*.7))*step(.72,r)*(.35+.65*sin(T*1.6+r*40.))*.75*O;}
+    float w=abs(q.x-q.y*a);col+=vec3(.72,.88,1.)*smoothstep(.17+q.y*.12,0.,w)*(1.-q.y*.72)*.075*O;}
   float side=uv.x<.5?-1.:1.;float fromWall=uv.x<.5?uv.x:1.-uv.x;
   float w=edge(y,wide)+push*-.05;
   // Soft shadow the curtain throws on the backdrop.
@@ -46,9 +47,9 @@ void main(){
     float dif=max(dot(N,L),0.);
     float rim=pow(1.-max(N.z,0.),1.7);            // velvet sheen at grazing angles
     float depth=smoothstep(-1.1,.9,a);
-    vec3 base=mix(vec3(.10,.004,.028),vec3(.56,.035,.12),depth);
-    vec3 v=base*(.30+.95*dif)+vec3(.96,.30,.40)*rim*depth*.62;
-    v+=vec3(1.,.5,.35)*push*.28;
+    vec3 base=mix(vec3(.006,.016,.055),vec3(.07,.17,.46),depth);
+    vec3 v=base*(.30+.95*dif)+vec3(.45,.70,1.)*rim*depth*.62;
+    v+=vec3(.55,.78,1.)*push*.26;
     v*=.82+.18*n(uv*R*.55);                       // nap of the fabric
     float tie=smoothstep(.035,.0,abs(y-.62-.05*(1.-u)))*O;    // gold rope
     vec3 rope=mix(vec3(.42,.22,.04),vec3(1.,.84,.45),.5+.5*sin((u*w*asp*90.)+(y*130.)));
@@ -63,11 +64,18 @@ void main(){
   if(y<drop+.10){float sh=smoothstep(drop+.10,drop,y);if(y>drop)col*=1.-.5*sh;}
   if(y<drop){
     float q=y/drop;float fold=sin(sx*30.+q*2.)*.5+.5;float fr=smoothstep(drop-.034,drop-.030,y);
-    vec3 v=mix(vec3(.17,.008,.04),vec3(.66,.06,.16),fold*.55+.35*q)*(.55+.55*(1.-abs(sx)*1.2));
-    v+=vec3(.9,.3,.35)*pow(fold,6.)*.16;
+    vec3 v=mix(vec3(.012,.03,.10),vec3(.09,.22,.56),fold*.55+.35*q)*(.55+.55*(1.-abs(sx)*1.2));
+    v+=vec3(.5,.75,1.)*pow(fold,6.)*.16;
     vec3 gold=mix(vec3(.46,.25,.05),vec3(1.,.87,.52),.5+.5*sin(uv.x*R.x*1.1));
     col=mix(v,gold,fr);
   }
+  // Snow piled along the front of the stage.
+  float drift=smoothstep(.955,.985,y+.018*n(vec2(uv.x*asp*6.,1.))+.01*n(vec2(uv.x*asp*19.,4.)));
+  col=mix(col,vec3(.80,.89,1.)*(.86+.14*n(uv*R*.4)),drift*.92);
+  // Falling snow, three layers deep, in front of everything.
+  for(int i=0;i<3;i++){float fi=float(i);float sc=5.+fi*4.;vec2 g=vec2(uv.x*asp,uv.y)*sc+vec2(sin(T*.35+fi*1.7+uv.y*3.)*.35,T*(.30-fi*.06));
+    vec2 id=floor(g),f=fract(g)-.5;float r=h(id+fi*23.);vec2 o=(vec2(h(id+3.1),h(id+7.7))-.5)*.6;
+    float sz=.035+.05*h(id+11.)*(1.-fi*.25);col+=vec3(.92,.96,1.)*smoothstep(sz,sz*.25,length(f-o))*step(.45,r)*(.85-fi*.2);}
   col*=1.-.32*pow(abs(uv.x-.5)*2.,3.);
   gl_FragColor=vec4(pow(col,vec3(.92)),1.);
 }`;

@@ -1,4 +1,4 @@
-// Rewards page: level + XP, daily/weekly tasks, bonuses, daily login reward.
+// Rewards page: Season Pass progress, daily/weekly tasks, bonuses, daily login reward, VIP rakeback.
 import { api } from './api.js';
 import { sound } from './sound.js';
 import * as fx from './fx.js';
@@ -8,7 +8,8 @@ import { esc, fmt, html } from './ui.js';
 const $ = (sel, el) => el.querySelector(sel);
 const $$ = (sel, el) => [...el.querySelectorAll(sel)];
 
-export async function renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound }) {
+export async function renderRewards(root, ctx) {
+  const { state, setBalance, showUnlocked, onChange, claimDaily, trackRound, showProgress = () => {} } = ctx;
   const cur = state.config.currencyShort;
   root.innerHTML = '<div class="spinner"></div>';
   let data;
@@ -25,7 +26,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
     const pct = Math.min(100, (t.progress / t.target) * 100);
     const progressText = t.kind === 'multi' || t.kind === 'bigwin' ? (t.done ? 'Done' : 'Not yet') : `${fmt(t.progress)} / ${fmt(t.target)}`;
     return `<div class="task ${t.claimed ? 'claimed' : t.done ? 'ready' : ''}">
-      <div class="task-top"><b>${esc(t.text)}</b><span class="gold">+${fmt(t.reward)} ${esc(cur)}</span></div>
+      <div class="task-top"><b>${esc(t.text)}</b><span class="gold">+${fmt(t.reward)} ${esc(cur)}<span class="xp-chip">+${fmt(t.xp)} XP</span></span></div>
       <div class="progress"><i style="width:${pct}%"></i></div>
       <div class="task-bottom"><span class="muted">${progressText}</span>
         ${t.claimed ? '<span class="win">✔ Claimed</span>' : `<button class="btn btn-sm ${t.done ? 'btn-primary' : ''}" data-scope="${scope}" data-i="${i}" ${t.done ? '' : 'disabled'}>Claim</button>`}</div></div>`;
@@ -33,7 +34,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   const bonusCard = (scope, list, bonus) => {
     const all = list.every((t) => t.claimed);
     return `<div class="task bonus ${bonus.claimed ? 'claimed' : all ? 'ready' : ''}">
-      <div class="task-top"><b>${ui.glyph('🎁')} ${scope === 'daily' ? 'Daily' : 'Weekly'} bonus: finish all three</b><span class="gold">+${fmt(bonus.amount)} ${esc(cur)}</span></div>
+      <div class="task-top"><b>${ui.glyph('🎁')} ${scope === 'daily' ? 'Daily' : 'Weekly'} bonus: finish all three</b><span class="gold">+${fmt(bonus.amount)} ${esc(cur)}<span class="xp-chip">+${fmt(bonus.xp)} XP</span></span></div>
       <div class="task-bottom"><span class="muted">${list.filter((t) => t.claimed).length}/3 claimed</span>
         ${bonus.claimed ? '<span class="win">✔ Claimed</span>' : `<button class="btn btn-sm ${all ? 'btn-primary' : ''}" data-scope="${scope}" data-i="bonus" ${all ? '' : 'disabled'}>Claim bonus</button>`}</div></div>`;
   };
@@ -41,27 +42,29 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   const u = state.user;
   const wheelVals = state.config.bonusWheel;
   const vip = u.vip;
-  const pct = (x) => `${Math.round(x * 100)}%`;
+  const pct = (x) => `${+(x * 100).toFixed(2)}%`;
+  const short = (n) => (n >= 1e6 ? n / 1e6 + 'M' : n >= 1e3 ? n / 1e3 + 'k' : String(n));
   const vipPanel = vip ? `<div class="panel vip-card vip-${esc(vip.tier.id)}" style="margin-top:18px">
       <div class="vip-tier"><div class="vip-icon">${vip.tier.icon}</div><div><div class="muted" style="font-size:.75rem;letter-spacing:.12em">VIP TIER</div>
-        <h2 style="margin:0">${esc(vip.tier.name)}</h2><div class="muted" style="font-size:.85rem"><b class="win">${pct(vip.tier.cashback)}</b> cashback on every losing round</div></div></div>
+        <h2 style="margin:0">${esc(vip.tier.name)}</h2><div class="muted" style="font-size:.85rem"><b class="win">${pct(vip.tier.rake)}</b> of every bet back (${fmt(vip.tier.rake * 10000)} per 10,000)</div></div></div>
       <div class="vip-progress grow">${vip.next
-        ? `<div class="muted" style="font-size:.85rem">${fmt(vip.wagered)} / ${fmt(vip.next.min)} wagered → ${vip.next.icon} <b>${esc(vip.next.name)}</b> (${pct(vip.next.cashback)} cashback + <b class="gold">${fmt(vip.next.bonus)} ${esc(cur)}</b> bonus)</div>
+        ? `<div class="muted" style="font-size:.85rem">${fmt(vip.wagered)} / ${fmt(vip.next.min)} wagered → ${vip.next.icon} <b>${esc(vip.next.name)}</b> (${pct(vip.next.rake)} rakeback + <b class="gold">${fmt(vip.next.bonus)} ${esc(cur)}</b> bonus)</div>
            <div class="xpbar big"><i style="width:${vip.progress * 100}%"></i></div>`
-        : '<div class="gold" style="font-weight:800">💎 Top tier reached. You get the best cashback in the casino!</div>'}
-        <div class="muted" style="font-size:.75rem">Tiers go up as you wager more: 🥉 Bronze · 🥈 Silver 25k · 🥇 Gold 100k · 💠 Platinum 500k · 💎 Diamond 2M. Poker Room and Duels don't earn cashback.</div></div>
-      <div class="vip-cash"><div class="muted" style="font-size:.75rem;letter-spacing:.12em">CASHBACK</div><div class="vip-cash-amt gold">${fmt(vip.cashback)}</div>
-        <button class="btn btn-primary" id="cb-claim" ${vip.cashback >= 1 ? '' : 'disabled'}>Claim cashback</button></div>
+        : '<div class="gold" style="font-weight:800">💎 Top tier reached. You get the best rakeback in the casino!</div>'}
+        <div class="muted" style="font-size:.75rem">Tiers go up as you wager more this season: ${(vip.tiers || []).map((t) => `${t.icon} ${esc(t.name)}${t.min ? ' ' + short(t.min) : ''}`).join(' · ')}. Rakeback builds up from every bet on house games and live tables (not the Poker Room, Duels or the Sportsbook).</div></div>
+      <div class="vip-cash"><div class="muted" style="font-size:.75rem;letter-spacing:.12em">RAKEBACK</div><div class="vip-cash-amt gold">${fmt(vip.cashback)}</div>
+        <button class="btn btn-primary" id="cb-claim" ${vip.cashback >= 1 ? '' : 'disabled'}>Claim rakeback</button></div>
     </div>` : '';
+  const pass = u.pass || { tier: u.level, into: 0, need: 1000, ready: 0 };
   const el = html(`<div>
     <div class="section-title" style="margin-top:0"><h1>Rewards</h1></div>
     <div class="rewards-top">
       <div class="panel level-card">
-        <div class="level-badge">⭐<b>${data.level}</b></div>
-        <div class="grow"><h3 style="margin:0">Level ${data.level}</h3>
-          <div class="muted" style="font-size:.85rem">${fmt(data.xp)} / ${fmt(data.xpToNext)} XP · next level pays <b class="gold">+${fmt(data.nextLevelReward)} ${esc(cur)}</b></div>
-          <div class="xpbar big"><i style="width:${Math.min(100, (data.xp / data.xpToNext) * 100)}%"></i></div>
-          <div class="muted" style="font-size:.78rem">Earn XP from every round you play (bigger bets earn a bit more, up to 100 XP per round).</div></div>
+        <div class="level-badge">${ui.glyph('❄️')}<b>${pass.tier}</b></div>
+        <div class="grow"><h3 style="margin:0">Season Pass tier ${pass.tier}${pass.gold ? ' · Gold' : ''}</h3>
+          <div class="muted" style="font-size:.85rem">${fmt(pass.into)} / ${fmt(pass.need)} XP to the next tier${pass.ready ? ` · <b class="gold">${fmt(pass.ready)} reward${pass.ready === 1 ? '' : 's'} ready</b>` : ''}</div>
+          <div class="xpbar big"><i style="width:${Math.min(100, (pass.into / pass.need) * 100)}%"></i></div>
+          <div class="row" style="justify-content:space-between;align-items:center;gap:8px"><span class="muted" style="font-size:.78rem">Rounds, tasks, quests and your daily reward all earn XP.</span><a class="btn btn-sm btn-pass" href="#/pass">Open Season Pass</a></div></div>
       </div>
       <div class="panel login-card">
         <h3 style="margin:0 0 6px">Daily login</h3>
@@ -72,11 +75,11 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
     ${vipPanel}
     <div class="rewards-mid" style="margin-top:18px">
       <div class="panel bw-panel"><div class="section-title" style="margin:0 0 8px"><h2 style="margin:0">Bonus Wheel</h2><span class="muted" id="bw-when"></span></div>
-        <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#a3213f', '#6d1230', '#a21caf', '#8f1d3a', '#d97706', '#be185d', '#f5c542'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
+        <div class="bwheel-wrap"><div class="bwheel-pointer">▼</div><div class="bwheel" id="bwheel" style="background:conic-gradient(${wheelVals.map((v, i) => `${['#1d4ab8', '#12307a', '#3b7cf0', '#0e6b8f', '#6d55e8', '#1aa6b7', '#f0b440'][i % 7]} ${(i * 100) / wheelVals.length}% ${((i + 1) * 100) / wheelVals.length}%`).join(',')})">${wheelVals.map((v, i) => `<span style="--i:${i};--n:${wheelVals.length}"><b>${v >= 1000 ? v / 1000 + 'k' : v}</b></span>`).join('')}</div></div>
         <button class="btn btn-primary btn-block" id="bw-spin">SPIN FOR FREE</button>
-        <p class="muted" style="font-size:.78rem;margin:8px 0 0">One free spin every 3 hours, whatever your balance.</p></div>
+        <p class="muted" style="font-size:.78rem;margin:8px 0 0">One free spin every 3 hours, whatever your balance. Extra spins from the Season Pass can be used any time.</p></div>
       <div class="panel"><div class="section-title" style="margin:0 0 12px"><h2 style="margin:0">Quick Quests</h2><span class="muted">${fmt(data.quickClaims)} claimed today · ∞ unlimited</span></div>
-        <p class="muted" style="font-size:.8rem;margin:-4px 0 6px">Unlimited short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count.</p>
+        <p class="muted" style="font-size:.8rem;margin:-4px 0 6px">Unlimited short quests that refresh as soon as you claim one. Rounds of ${fmt(data.quickMinBet)}+ ${esc(cur)} count. Each one also gives Pass XP (up to 600 XP a day).</p>
         <div class="qq-streak"><div class="qq-bar"><i style="width:${((data.quickClaims % data.quickStreak) / data.quickStreak) * 100}%"></i></div>
           <span class="muted">Streak bonus: <b class="gold">+${fmt(data.quickStreakBonus)}</b> in ${data.quickStreak - (data.quickClaims % data.quickStreak)} more</span></div>
         <div class="tasks">${data.quick.map((t, i) => taskCard(t, 'quick', i)).join('')}</div></div>
@@ -94,7 +97,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   const slot = $('#login-slot', el);
   if (u.daily.available) {
     const b = html(`<button class="btn btn-primary">Claim +${fmt(u.daily.reward)} ${esc(cur)}</button>`);
-    b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound }); };
+    b.onclick = async () => { await claimDaily(); root.innerHTML = ''; renderRewards(root, ctx); };
     slot.append(b);
   } else slot.append(html(`<span class="muted">Next reward in ${ui.countdown(u.daily.nextAt)}</span>`));
 
@@ -109,7 +112,7 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       trackRound({ bet: 0, payout: res.amount });
       sound.coin();
       ui.confetti(80);
-      ui.toast(`Cashback: <b class="gold">+${fmt(res.amount)} ${esc(cur)}</b>`, { icon: '💸', type: 'gold' });
+      ui.toast(`Rakeback: <b class="gold">+${fmt(res.amount)} ${esc(cur)}</b>`, { icon: '💸', type: 'gold' });
       $('.vip-cash-amt', el).textContent = fmt(res.user.vip.cashback);
     } catch (e) { ui.toastError(e); cb.disabled = false; }
   });
@@ -120,11 +123,12 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
   let timer = null;
   const drawWhen = () => {
     const bw = state.user.bonusWheel;
-    const ready = bw.available || Date.now() >= bw.nextAt;
+    const free = bw.free || Date.now() >= bw.nextAt;
+    const ready = free || bw.extra > 0;
     spinBtn.disabled = !ready;
-    spinBtn.textContent = ready ? 'SPIN FOR FREE' : `Next spin in ${ui.countdown(bw.nextAt)}`;
-    $('#bw-when', el).textContent = ready ? 'Ready!' : '';
-    if (!ready && el.isConnected) timer = setTimeout(drawWhen, 30000);
+    spinBtn.textContent = free ? 'SPIN FOR FREE' : ready ? `USE AN EXTRA SPIN (${bw.extra} left)` : `Next spin in ${ui.countdown(bw.nextAt)}`;
+    $('#bw-when', el).textContent = free ? `Ready!${bw.extra ? ` +${bw.extra} extra` : ''}` : bw.extra ? `${bw.extra} extra spin${bw.extra === 1 ? '' : 's'}` : '';
+    if (!free && el.isConnected) timer = setTimeout(drawWhen, 30000);
   };
   drawWhen();
   spinBtn.addEventListener('click', async () => {
@@ -158,10 +162,11 @@ export async function renderRewards(root, { state, setBalance, showUnlocked, onC
       setBalance(res.user.balance);
       sound.coin();
       ui.confetti(b.dataset.i === 'bonus' ? 140 : 60);
-      ui.toast(`+${fmt(res.reward)} ${esc(cur)} claimed!`, { icon: '🎁', type: 'gold' });
+      ui.toast(`+${fmt(res.reward)} ${esc(cur)} claimed!${res.xp ? ` <span class="xp-chip">+${fmt(res.xp)} XP</span>` : ''}`, { icon: '🎁', type: 'gold' });
+      if (res.tierUp) showProgress({ tierUp: res.tierUp });
       showUnlocked(res.unlocked);
       onChange();
-      renderRewards(root, { state, setBalance, showUnlocked, onChange, claimDaily, trackRound });
+      renderRewards(root, ctx);
     } catch (e) { ui.toastError(e); b.disabled = false; }
   }));
 }
