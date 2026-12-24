@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Velvet Casino Arcade: Play-Money Games</title>
   <meta name="description" content="A free casino-style arcade played with fictional currency. No real money, no purchases, no prizes.">
-  <meta name="theme-color" content="#14070d">
+  <meta name="theme-color" content="#050a17">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/polish.css">
+  <link rel="stylesheet" href="/css/features.css">
+  <link rel="stylesheet" href="/css/season.css">
   <script type="module" src="/js/app.js"></script>
 </head>
 <body>
@@ -23,6 +25,7 @@
     </a>
     <nav class="nav-links">
       <a href="#/" data-nav="lobby"><span class="ico" data-icon="lobby"></span><span class="lbl">Lobby</span></a>
+      <a href="#/pass" data-nav="pass" class="rewards-link"><span class="ico" data-icon="pass"></span><span class="lbl">Pass</span><span class="nav-dot" id="pass-dot" hidden></span></a>
       <a href="#/rewards" data-nav="rewards" class="rewards-link"><span class="ico" data-icon="rewards"></span><span class="lbl">Rewards</span><span class="nav-dot" id="rewards-dot" hidden></span></a>
       <a href="#/friends" data-nav="friends"><span class="ico" data-icon="friends"></span><span class="lbl">Friends</span><span class="nav-badge" id="friends-badge" hidden>0</span></a>
       <a href="#/shop" data-nav="shop"><span class="ico" data-icon="shop"></span><span class="lbl">Shop</span></a>
@@ -32,6 +35,7 @@
     </nav>
     <div class="nav-right">
       <span class="online" id="online" title="Players online"><i></i><b>0</b><span class="lbl"> online</span></span>
+      <button class="icon-btn chat-btn" id="chat-btn" title="Live chat" aria-label="Live chat" aria-expanded="false" hidden><span data-icon="chat"></span><span class="chat-badge" id="chat-badge" hidden>0</span></button>
       <button class="icon-btn gift" id="daily-btn" title="Daily reward" aria-label="Daily reward"><span data-icon="gift"></span><span class="dot" hidden></span></button>
       <button class="icon-btn" id="sound-btn" title="Toggle sound" aria-label="Toggle sound"></button>
       <button class="icon-btn" id="motion-btn" title="Animations" aria-label="Animations" aria-pressed="true"><span data-icon="motion"></span></button>
@@ -39,7 +43,7 @@
         <span class="coin">VB</span>
         <span class="amount" id="balance-amount">0</span>
       </div>
-      <a class="level-chip" href="#/rewards" id="level-chip" title="Your level">Lv 1</a>
+      <a class="level-chip" href="#/pass" id="level-chip" title="Your Season Pass tier">Tier 1</a>
       <a class="avatar-btn" href="#/profile" id="nav-avatar" aria-label="Profile">🦊</a>
     </div>
   </header>
@@ -47,12 +51,24 @@
   <main id="view" class="view"></main>
 
   <footer class="footer">
+    <div class="foot-cols">
+      <div class="foot-brand">
+        <a class="brand" href="#/"><img class="brand-logo" src="/favicon.svg" alt="" width="34" height="34"><span class="brand-text">Velvet<span> Casino</span></span></a>
+        <p>A free casino-style arcade with live tables, a Season Pass and a community of players, all played with a fictional currency.</p>
+      </div>
+      <nav class="foot-links" aria-label="Play"><h4>Play</h4><a href="#/">Lobby</a><a href="#/play/livecrash">Live tables</a><a href="#/lottery">Velvet Lottery</a><a href="#/pass">Season Pass</a><a href="#/rewards">Rewards</a></nav>
+      <nav class="foot-links" aria-label="Community"><h4>Community</h4><button type="button" class="linkish" data-open-chat>Live chat</button><a href="#/friends">Friends</a><a href="#/leaderboard">Leaderboard</a><a href="#/hall">Hall of Fame</a></nav>
+      <nav class="foot-links" aria-label="Help"><h4>Help</h4><a href="#/help/games">How to play</a><a href="#/help/odds">Odds &amp; fair play</a><a href="#/help/faq">Questions</a><a href="#/help/smart">Play smart</a></nav>
+    </div>
+    <div class="foot-legal">
     <p><strong>Velvet Casino Arcade is a free game for entertainment.</strong> Casino games are simulated; the Sportsbook uses real
       game results, but only with play money. <span data-cur-name>Velvet Bucks</span> are a fictional currency with no real-world value. They cannot be purchased,
       withdrawn or exchanged for money, prizes or anything else (you can only gift them to other players inside the game). No real-money gambling takes place here.
       Ages 13+.</p>
     <p class="muted">Real gambling can be addictive. If gambling is affecting you or someone you know, talk to a trusted adult or
       contact a local support service (in the US: call or text 1-800-GAMBLER).</p>
+    <p class="foot-copy">© <span data-year>2026</span> Velvet Casino Arcade · Play money only · Ages 13+</p>
+    </div>
   </footer>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
