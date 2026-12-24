@@ -16,25 +16,28 @@ const tasks = require('./server/tasks');
 const createLive = require('./server/live');
 const createFriends = require('./server/friends');
 const shop = require('./server/shop');
-const createJackpot = require('./server/jackpot');
+const createSeason = require('./server/season');
 const createLottery = require('./server/lottery');
 const createAdmin = require('./server/admin');
+const createChat = require('./server/chat');
 const vip = require('./server/vip');
 
 const scrypt = promisify(crypto.scrypt);
 const db = new Store(CONFIG.dataFile);
 let live = null; // created after the database loads
 let lottery = null; // same
-// The Progressive Jackpot was removed on 2026-12-14. Only its list of past winners is still read,
-// so earlier jackpot wins keep counting in each player's net result.
-const jackpot = createJackpot({ db, noWins: true });
+let chat = null; // created once the helpers it uses are defined (below)
+// Seasons and the Season Pass (every round earns pass XP).
+const season = createSeason({ db, cfg: CONFIG, shop, isBanned: (u) => !!admin.banInfo(u), getLottery: () => lottery });
 const engine = createEngine(CONFIG, achievements, {
   // Runs after every finished round, solo or live.
   onFinish(user, ev) {
     if (ev.duelWin) user.stats.duelWins = (user.stats.duelWins || 0) + 1;
     const extra = tasks.track(user, ev);
+    Object.assign(extra, season.onRound(user, ev));
     Object.assign(extra, vip.onRound(user, ev));
     if (live) live.onRound(user, ev);
+    if (chat && !(isLuckUser(user) && user.alwaysWin === true)) chat.onRound(user, ev);
     return extra;
   },
 });
@@ -198,15 +201,13 @@ function migrateUser(u) {
   for (const k of ['liveRounds', 'duelWins', 'tasksDone']) if (u.stats[k] === undefined) u.stats[k] = 0;
   vip.ensure(u);
   if (u.alwaysWin && u.username.toLowerCase() !== createEngine.LUCK_USER) delete u.alwaysWin;
-  // Jackpot totals weren't stored before: rebuild them from the saved list of winners.
-  if (u.stats.jackpotWon === undefined) {
-    u.stats.jackpotWon = jackpot.info().wins.filter((w) => w.username === u.username).reduce((a, w) => a + w.amount, 0);
-  }
+  // The Progressive Jackpot is gone; wins from before still count in the net result.
+  if (u.stats.jackpotWon === undefined) u.stats.jackpotWon = 0;
   return u;
 }
 
-// Everything won back minus everything put in: games, jackpots, lottery and cashback on losses.
-// Free rewards (daily, quests, levels, wheel) and gifts aren't results of playing, so they don't count.
+// Everything won back minus everything put in: games, jackpots, lottery and rakeback.
+// Free rewards (daily, quests, the Season Pass, wheel) and gifts aren't results of playing, so they don't count.
 function netResult({ stats: s }) {
   return s.won - s.wagered + (s.jackpotWon || 0) + (s.lotteryWon || 0) - (s.lotterySpent || 0) + (s.cashbackClaimed || 0);
 }
@@ -224,14 +225,18 @@ function refillInfo(u) {
   const readyAt = (u.lastRefill || 0) + CONFIG.refillCooldownMs;
   return { eligible: u.balance < CONFIG.refillThreshold, available: u.balance < CONFIG.refillThreshold && Date.now() >= readyAt, nextAt: readyAt, amount: CONFIG.refillAmount };
 }
-// Bonus Wheel segments: value + weight (out of 10,000). Average ≈ 920 VB per spin.
+// Bonus Wheel segments: value + weight (out of 10,000). Average ≈ 590 VB per spin.
 const BONUS_WHEEL = [
-  { v: 250, w: 3000 }, { v: 500, w: 2800 }, { v: 750, w: 1700 }, { v: 1000, w: 1200 },
-  { v: 2000, w: 800 }, { v: 5000, w: 400 }, { v: 10000, w: 100 },
+  { v: 100, w: 3000 }, { v: 250, w: 2800 }, { v: 500, w: 1700 }, { v: 750, w: 1200 },
+  { v: 1500, w: 800 }, { v: 3000, w: 400 }, { v: 7500, w: 100 },
 ];
+// One free spin every few hours, plus any extra spins won on the Season Pass.
 function bonusWheelInfo(u) {
-  const nextAt = ((u.bonusWheel && u.bonusWheel.last) || 0) + CONFIG.bonusWheelCooldownMs;
-  return { available: Date.now() >= nextAt, nextAt };
+  const bw = u.bonusWheel || {};
+  const nextAt = (bw.last || 0) + CONFIG.bonusWheelCooldownMs;
+  const free = Date.now() >= nextAt;
+  const extra = bw.extra || 0;
+  return { available: free || extra > 0, free, nextAt, extra };
 }
 function giftDay(u) {
   const d = todayKey();
@@ -239,7 +244,18 @@ function giftDay(u) {
   return u.gifts;
 }
 
+// Favourite games (shown first in the lobby) and the games played most recently.
+const GAME_IDS = new Set(Object.keys(tasks.GAME_NAMES));
+const MAX_FAVS = 24;
+const recentGames = (u) => [...new Set((u.history || []).map((h) => h.game).filter((g) => GAME_IDS.has(g)))].slice(0, 8);
+
+chat = createChat({
+  db, cfg: CONFIG, getLive: () => live, gameIds: GAME_IDS, giftDay,
+  isAdmin: (u) => admin.isAdmin(u), banInfo: (u) => admin.banInfo(u), log: (e) => admin.note(e),
+});
+
 function publicUser(u) {
+  const pass = season.summary(u); // also keeps u.level (the pass tier) up to date
   return {
     username: u.username,
     avatar: u.avatar,
@@ -252,14 +268,19 @@ function publicUser(u) {
     refill: refillInfo(u),
     active: Object.keys(u.active || {}),
     level: u.level,
-    xp: u.xp,
-    xpToNext: tasks.xpToNext(u.level),
+    xp: pass.into,
+    xpToNext: pass.need,
+    pass,
+    ...season.info(u),
     tasksClaimable: tasks.claimable(u),
     friendRequests: friends.pendingCount(u),
     cosmetics: shop.view(u),
     bonusWheel: bonusWheelInfo(u),
     gifts: { sentToday: giftDay(u).sent, receivedToday: giftDay(u).received, min: CONFIG.giftMin },
     vip: vip.view(u),
+    favs: (u.favs || []).filter((g) => GAME_IDS.has(g)),
+    recent: recentGames(u),
+    chatMute: chat.muteInfo(u),
     isAdmin: admin.isAdmin(u),
     // Only the owner's own account is ever told about the switch.
     ...(isLuckUser(u) ? { alwaysWin: u.alwaysWin === true } : {}),
@@ -288,10 +309,12 @@ route('GET', '/api/config', () => ({
   achievements: achievements.DEFS,
   games: engine.info,
   gameNames: tasks.GAME_NAMES,
-  shop: shop.ITEMS,
+  // Season Pass items say where they come from.
+  shop: shop.ITEMS.map((i) => { const src = season.source(i.id); return src ? { ...i, passTier: src.tier, passTrack: src.track } : i; }),
   emotes: live ? live.EMOTES : [],
   bonusWheel: BONUS_WHEEL.map((s) => s.v),
   refill: { amount: CONFIG.refillAmount, threshold: CONFIG.refillThreshold },
+  season: { id: CONFIG.season.id, name: CONFIG.season.name, endsAt: CONFIG.season.endsAt },
 }));
 
 route('GET', '/api/tasks', (req, res, body, ctx) => {
@@ -303,11 +326,34 @@ route('GET', '/api/tasks', (req, res, body, ctx) => {
 route('POST', '/api/tasks/claim', (req, res, body, ctx) => {
   const scope = body.scope === 'weekly' || body.scope === 'quick' ? body.scope : 'daily';
   const index = body.index === 'bonus' ? 'bonus' : Number(body.index);
-  const reward = tasks.claim(ctx.user, scope, index);
+  const got = tasks.claim(ctx.user, scope, index);
+  const xp = season.addXp(ctx.user, got.xp, got.kind);
   const unlocked = achievements.check(ctx.user, {});
   db.save();
-  return { reward, unlocked, tasks: tasks.view(ctx.user), user: publicUser(ctx.user) };
+  return { reward: got.reward, xp: xp.xpGained, tierUp: xp.tierUp, unlocked, tasks: tasks.view(ctx.user), user: publicUser(ctx.user) };
 }, { auth: true });
+
+// Season Pass: the tiers, claiming rewards, the Gold Pass, and the Hall of Fame.
+route('GET', '/api/pass', (req, res, body, ctx) => ({ pass: season.view(ctx.user) }), { auth: true });
+route('POST', '/api/pass/claim', (req, res, body, ctx) => {
+  rateLimit('pass:' + ctx.user.username, 30, 10000);
+  const got = body.all === true ? season.claimAll(ctx.user) : season.claim(ctx.user, body.track, body.tier);
+  const unlocked = achievements.check(ctx.user, {});
+  db.save();
+  return { got, unlocked, pass: season.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+route('POST', '/api/pass/gold', (req, res, body, ctx) => {
+  rateLimit('pass:' + ctx.user.username, 30, 10000);
+  season.buyGold(ctx.user);
+  db.save();
+  return { pass: season.view(ctx.user), user: publicUser(ctx.user) };
+}, { auth: true });
+route('POST', '/api/season/seen', (req, res, body, ctx) => {
+  season.seen(ctx.user);
+  db.save();
+  return { ok: true };
+}, { auth: true });
+route('GET', '/api/season/hall', () => ({ seasons: season.hall() }), { auth: true });
 
 // Friends: list, requests, invites.
 route('GET', '/api/friends', (req, res, body, ctx) => friends.list(ctx.user), { auth: true });
@@ -350,13 +396,15 @@ route('GET', '/api/player', (req, res, body, ctx, url) => {
     : me.friendReqIn.includes(pk) ? 'incoming'
     : me.friendReqOut.includes(pk) ? 'outgoing' : 'none';
   const games = Object.entries(p.stats.perGame || {}).sort((a, b) => b[1].rounds - a[1].rounds);
+  const pass = season.summary(p);
   return {
     player: {
-      username: p.username, avatar: p.avatar, ...shop.look(p), level: p.level || 1, createdAt: p.createdAt,
+      username: p.username, avatar: p.avatar, ...shop.look(p), level: p.level || 1, gold: pass.gold, createdAt: p.createdAt,
       online: live ? live.isOnline(pk) : false,
       stats: { rounds: p.stats.rounds, wins: p.stats.wins, biggestWin: p.stats.biggestWin, bestMultiplier: p.stats.bestMultiplier, duelWins: p.stats.duelWins || 0, friends: p.friends.length },
       favoriteGame: games.length ? games[0][0] : null,
       achievements: Object.keys(p.achievements),
+      past: (p.past || []).map((x) => ({ season: x.season, name: x.name, rank: x.rank, of: x.of, balance: x.balance, level: x.level })),
       relation,
     },
   };
@@ -442,9 +490,10 @@ route('POST', '/api/daily', (req, res, body, ctx) => {
   u.daily.streak = u.daily.last === yesterday ? u.daily.streak + 1 : 1;
   u.daily.last = todayKey();
   u.balance += info.reward;
+  const xp = season.addXp(u, season.DAILY_XP, 'daily');
   const unlocked = achievements.check(u, {});
   db.save();
-  return { reward: info.reward, unlocked, user: publicUser(u) };
+  return { reward: info.reward, xp: xp.xpGained, tierUp: xp.tierUp, unlocked, user: publicUser(u) };
 }, { auth: true });
 
 route('POST', '/api/refill', (req, res, body, ctx) => {
@@ -469,7 +518,8 @@ route('POST', '/api/lottery/buy', (req, res, body, ctx) => {
   return { ...bought, lottery: lottery.view(ctx.user), user: publicUser(ctx.user) };
 }, { auth: true });
 
-// Free Bonus Wheel: one spin every few hours, any balance.
+// Free Bonus Wheel: one spin every few hours, any balance. Extra spins from the Season Pass
+// are used only when the free one isn't ready.
 route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
   const u = ctx.user;
   const info = bonusWheelInfo(u);
@@ -479,8 +529,8 @@ route('POST', '/api/bonus-wheel', (req, res, body, ctx) => {
   for (; index < BONUS_WHEEL.length - 1; index++) { if (x < BONUS_WHEEL[index].w) break; x -= BONUS_WHEEL[index].w; }
   const prize = BONUS_WHEEL[index].v;
   u.balance += prize;
-  u.bonusWheel = { last: Date.now() };
-  u.history.unshift({ t: Date.now(), game: 'bonuswheel', bet: 0, payout: prize, details: `Bonus Wheel: +${prize}` });
+  u.bonusWheel = info.free ? { ...u.bonusWheel, last: Date.now() } : { ...u.bonusWheel, extra: info.extra - 1 };
+  u.history.unshift({ t: Date.now(), game: 'bonuswheel', bet: 0, payout: prize, details: `Bonus Wheel${info.free ? '' : ' (extra spin)'}: +${prize}` });
   if (u.history.length > 100) u.history.length = 100;
   const unlocked = achievements.check(u, {});
   db.save();
@@ -517,7 +567,7 @@ route('POST', '/api/gift', (req, res, body, ctx) => {
 
 route('GET', '/api/history', (req, res, body, ctx) => ({ history: ctx.user.history }), { auth: true });
 
-// VIP cashback: claim what has built up from losing rounds.
+// VIP rakeback: claim what has built up from bets on house games.
 route('POST', '/api/cashback', (req, res, body, ctx) => {
   const amount = vip.claim(ctx.user);
   db.save();
@@ -539,6 +589,39 @@ route('POST', '/api/admin/unban', (req, res, body, ctx) => {
   return { user: row };
 }, { auth: true, admin: true });
 
+// Live chat: one public room. Players type what they like; the cooldowns live in server/chat.js.
+route('GET', '/api/chat', (req, res, body, ctx) => chat.view(ctx.user), { auth: true });
+route('GET', '/api/chat/online', (req, res, body, ctx) => { rateLimit('online:' + ctx.user.username, 30, 60000); return chat.online(ctx.user); }, { auth: true });
+route('POST', '/api/chat/send', (req, res, body, ctx) => chat.send(ctx.user, body), { auth: true });
+route('POST', '/api/chat/share', (req, res, body, ctx) => chat.share(ctx.user, body), { auth: true });
+route('POST', '/api/chat/report', (req, res, body, ctx) => { rateLimit('report:' + ctx.user.username, 10, 60000); return chat.report(ctx.user, body); }, { auth: true });
+route('POST', '/api/chat/rain', (req, res, body, ctx) => {
+  rateLimit('rain:' + ctx.user.username, 10, 60000);
+  const out = chat.rain(ctx.user, body);
+  const unlocked = achievements.check(ctx.user, {});
+  db.save();
+  return { ...out, unlocked, user: publicUser(ctx.user) };
+}, { auth: true });
+// Admin chat tools (everyone else gets a plain 404).
+route('GET', '/api/chat/reports', () => chat.reports(), { auth: true, admin: true });
+for (const a of ['delete', 'clear', 'mute', 'unmute', 'pin', 'dismiss']) {
+  route('POST', `/api/chat/${a}`, (req, res, body, ctx) => chat.admin[a](ctx.user, body), { auth: true, admin: true });
+}
+
+// Star a game to keep it at the top of the lobby.
+route('POST', '/api/prefs/fav', (req, res, body, ctx) => {
+  const id = String(body.id || '');
+  if (!GAME_IDS.has(id)) throw new HttpError(400, 'Unknown game.');
+  const favs = (ctx.user.favs || []).filter((g) => g !== id && GAME_IDS.has(g));
+  if (body.on === true) {
+    if (favs.length >= MAX_FAVS) throw new HttpError(400, `You can keep up to ${MAX_FAVS} favorites.`);
+    favs.unshift(id);
+  }
+  ctx.user.favs = favs;
+  db.save();
+  return { favs };
+}, { auth: true });
+
 // The owner's "always win" switch (solo games only). Any other account gets a plain 404.
 route('POST', '/api/prefs/coin', (req, res, body, ctx) => {
   if (!isLuckUser(ctx.user)) throw new HttpError(404, 'Not found.');
@@ -549,18 +632,21 @@ route('POST', '/api/prefs/coin', (req, res, body, ctx) => {
 
 route('GET', '/api/leaderboard', (req, res, body, ctx, url) => {
   const type = url.searchParams.get('type');
+  // "level" ranks by Season Pass XP and shows the tier.
+  const passXp = (u) => (u.pass && u.pass.season === CONFIG.season.id ? u.pass.xp : 0);
   const pick = {
     balance: (u) => u.balance,
     biggestWin: (u) => u.stats.biggestWin,
     wagered: (u) => u.stats.wagered,
     achievements: (u) => Object.keys(u.achievements).length,
-    level: (u) => u.level || 1,
+    level: passXp,
   }[type] || ((u) => u.balance);
   const players = Object.values(db.data.users).filter((u) => !admin.banInfo(u)); // banned players are hidden
   const rows = players
-    .map((u) => ({ username: u.username, avatar: u.avatar, ...shop.look(u), vip: vip.badge(u), value: pick(u) }))
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 25);
+    .map((u) => ({ username: u.username, avatar: u.avatar, ...shop.look(u), vip: vip.badge(u), key: pick(u), value: type === 'level' ? createSeason.tierOf(passXp(u)) : pick(u) }))
+    .sort((a, b) => b.key - a.key)
+    .slice(0, 25)
+    .map(({ key, ...r }) => r);
   const me = ctx.user.username;
   const all = players.map(pick).sort((a, b) => b - a);
   const myRank = all.indexOf(pick(ctx.user)) + 1;
@@ -669,10 +755,27 @@ async function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-db.init().then(() => {
+db.init().then(async () => {
   Object.values(db.data.users).forEach(migrateUser);
-  live = createLive({ db, engine, cfg: CONFIG });
-  lottery = createLottery({ db, cfg: CONFIG, isBanned: (u) => !!admin.banInfo(u), broadcast: live.broadcast, save: () => db.save() });
+  // A new season: keep a copy of everything first, then reset every player once.
+  // This runs before the live tables start, so old poker chips aren't handed back.
+  if (season.needsStart()) {
+    const old = db.data.season ? db.data.season.id : 1;
+    const players = Object.keys(db.data.users).length;
+    if (players) console.log(`   Saved a copy of Season ${old} as ${await db.backup('season' + old)}`);
+    season.start();
+    db.dirty = true;
+    await db.flush();
+    console.log(`❄️  ${CONFIG.season.name} (Season ${CONFIG.season.id}) has started. ${players} player(s) start fresh.`);
+    // During a deploy the old server can still write its copy one last time as it shuts down.
+    // Writing ours again afterwards makes sure the new season is what stays saved.
+    for (const ms of [20e3, 60e3, 180e3, 420e3]) setTimeout(() => { db.dirty = true; db.save(); }, ms).unref();
+  }
+  Object.values(db.data.users).forEach((u) => season.ensure(u));
+  live = createLive({ db, engine, cfg: CONFIG, extraHello: (key) => chat.hello(key) });
+  // Lottery winners are announced in the chat too.
+  const lotteryBroadcast = (m) => { live.broadcast(m); if (m.type === 'lotterydraw' && m.win) chat.lotteryWin(m.win); };
+  lottery = createLottery({ db, cfg: CONFIG, isBanned: (u) => !!admin.banInfo(u), broadcast: lotteryBroadcast, save: () => db.save() });
   server.listen(CONFIG.port, CONFIG.host, () => {
     console.log(`🎰 Velvet Casino Arcade running at http://localhost:${CONFIG.port}`);
     console.log(`   Data stored in: ${db.mode}`);
