@@ -2,7 +2,8 @@
 const crypto = require('crypto');
 
 // ----------------------------------------------------------------------------
-// XP / levels and daily + weekly tasks.
+// Daily, weekly and Quick Quest tasks. Each claim pays VB and Season Pass XP
+// (the XP itself is added by season.js).
 // ----------------------------------------------------------------------------
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -12,46 +13,33 @@ const GAME_NAMES = {
   slots: 'Slots', blackjack: 'Blackjack', roulette: 'Roulette', crash: 'Crash', mines: 'Mines', plinko: 'Plinko',
   poker: 'Poker', baccarat: 'Baccarat', dice: 'Dice', coinflip: 'Coin Flip', keno: 'Keno', hilo: 'Hi-Lo',
   limbo: 'Limbo', wheel: 'Lucky Wheel', tower: 'Tower', chicken: 'Chicken Dash', pump: 'Balloon Pump', scratch: 'Scratch Cards',
-  dragontiger: 'Dragon Tiger', fish: 'Deep Sea Hunter', penalty: 'Penalty Shootout', livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
+  dragontiger: 'Dragon Tiger', fish: 'Deep Sea Hunter', penalty: 'Penalty Shootout', sicbo: 'Sic Bo', darts: 'Darts', reddog: 'Red Dog',
+  livecrash: 'Live Crash', liveroulette: 'Live Roulette', duel: 'Coin Flip Duels',
   liveblackjack: 'Live Blackjack', pokerroom: 'Poker Room', horses: 'Horse Racing', sports: 'Sportsbook',
 };
 const LIVE_GAMES = new Set(['livecrash', 'liveroulette', 'duel', 'liveblackjack', 'pokerroom', 'horses']);
 
-// ------------------------------- Levels --------------------------------------
-const xpToNext = (level) => 100 + 60 * (level - 1);
-const levelReward = (level) => Math.min(5000, 250 * level);
-const xpForRound = (bet) => 10 + Math.min(90, Math.floor(bet / 50));
-
-function addXp(user, amount) {
-  user.xp += amount;
-  let levelUp = null;
-  while (user.xp >= xpToNext(user.level)) {
-    user.xp -= xpToNext(user.level);
-    user.level++;
-    const reward = levelReward(user.level);
-    user.balance += reward;
-    levelUp = { level: user.level, reward: (levelUp ? levelUp.reward : 0) + reward };
-  }
-  return levelUp;
-}
-
 // ------------------------------- Tasks ---------------------------------------
 // Each kind has daily and weekly difficulty tiers: [target or threshold, reward].
 // "quick" = repeatable Quick Quests: small, replaced by a fresh one as soon as you claim it.
+// Season 2 amounts: about half of Season 1, so balances stay meaningful.
 const KINDS = {
-  rounds: { daily: [[8, 500], [12, 600], [20, 800]], weekly: [[100, 2500], [175, 4000]], quick: [[5, 500], [8, 750]] },
-  wins: { daily: [[3, 500], [5, 700]], weekly: [[40, 3000], [70, 5000]], quick: [[2, 600], [3, 850]] },
-  wager: { daily: [[1000, 500], [2500, 700], [5000, 900]], weekly: [[25000, 2500], [60000, 5000]], quick: [[300, 500], [600, 750]] },
-  game: { daily: [[3, 500], [6, 700]], weekly: [[30, 2500], [50, 4000]], quick: [[2, 500], [3, 700]] },
-  variety: { daily: [[2, 500], [3, 650]], weekly: [[8, 3000], [12, 5000]], quick: [[2, 600]] },
-  multi: { daily: [[2, 500], [3, 600], [5, 900]], weekly: [[25, 3500], [50, 6000]], quick: [[2, 650], [3, 900]] },
-  live: { daily: [[2, 550], [4, 800]], weekly: [[20, 3500], [40, 6000]], quick: [[1, 600], [2, 850]] },
-  bigwin: { daily: [[300, 600], [800, 900]], weekly: [[5000, 3500], [15000, 6000]], quick: [[100, 900]] },
+  rounds: { daily: [[8, 300], [12, 400], [20, 500]], weekly: [[100, 1500], [175, 2500]], quick: [[5, 100], [8, 150]] },
+  wins: { daily: [[3, 300], [5, 450]], weekly: [[40, 2000], [70, 3000]], quick: [[2, 125], [3, 175]] },
+  wager: { daily: [[1000, 300], [2500, 450], [5000, 600]], weekly: [[25000, 1500], [60000, 3000]], quick: [[300, 100], [600, 150]] },
+  game: { daily: [[3, 300], [6, 450]], weekly: [[30, 1500], [50, 2500]], quick: [[2, 100], [3, 150]] },
+  variety: { daily: [[2, 300], [3, 400]], weekly: [[8, 2000], [12, 3000]], quick: [[2, 125]] },
+  multi: { daily: [[2, 300], [3, 400], [5, 600]], weekly: [[25, 2000], [50, 3000]], quick: [[2, 150], [3, 200]] },
+  live: { daily: [[2, 350], [4, 500]], weekly: [[20, 2000], [40, 3000]], quick: [[1, 125], [2, 175]] },
+  bigwin: { daily: [[300, 400], [800, 600]], weekly: [[5000, 2000], [15000, 3000]], quick: [[100, 200]] },
 };
+// Season Pass XP for a claim: half the VB reward for daily and weekly tasks, a flat amount for quick ones.
+const QUICK_XP = 40;
+const xpFor = (scope, reward) => (scope === 'quick' ? QUICK_XP : Math.round(reward / 2));
 const QUICK_SLOTS = 3;
 // Quick Quests are unlimited. Every 10th one claimed in a day also pays a streak bonus.
 const QUICK_STREAK = 10;
-const QUICK_STREAK_BONUS = 2500;
+const QUICK_STREAK_BONUS = 750;
 const QUICK_MIN_BET = 10; // rounds below this don't count for Quick Quests (stops 1-VB farming)
 const THRESHOLD_KINDS = new Set(['multi', 'bigwin']);
 const fmt = (n) => Number(n).toLocaleString('en-US');
@@ -110,8 +98,10 @@ function ensure(user) {
   return T;
 }
 
-const DAILY_BONUS = 1000;
-const WEEKLY_BONUS = 5000;
+const DAILY_BONUS = 600;
+const WEEKLY_BONUS = 3000;
+const DAILY_BONUS_XP = 300;
+const WEEKLY_BONUS_XP = 1500;
 
 function progressTask(t, ev) {
   if (t.done) return false;
@@ -139,11 +129,10 @@ function track(user, ev) {
     for (const t of T.quick) if (progressTask(t, ev)) completed.push({ text: t.text, reward: t.reward, quick: true });
   }
   if (LIVE_GAMES.has(ev.game)) user.stats.liveRounds = (user.stats.liveRounds || 0) + 1;
-  const xp = xpForRound(ev.bet);
-  const levelUp = addXp(user, xp);
-  return { xpGained: xp, levelUp, tasksCompleted: completed };
+  return { tasksCompleted: completed };
 }
 
+// Returns { reward (VB), xp (Season Pass XP), kind }.
 function claim(user, scope, index) {
   const T = ensure(user);
   if (scope === 'quick') {
@@ -159,7 +148,7 @@ function claim(user, scope, index) {
     const used = T.quick.map((q) => q.kind);
     const kinds = Object.keys(KINDS).filter((k) => !used.includes(k));
     T.quick[i] = makeTask(pick(kinds), 'quick');
-    return t.reward + bonus;
+    return { reward: t.reward + bonus, xp: QUICK_XP, kind: 'quick' };
   }
   const list = scope === 'weekly' ? T.weekly : T.daily;
   if (index === 'bonus') {
@@ -169,7 +158,7 @@ function claim(user, scope, index) {
     T[key] = true;
     const reward = scope === 'weekly' ? WEEKLY_BONUS : DAILY_BONUS;
     user.balance += reward;
-    return reward;
+    return { reward, xp: scope === 'weekly' ? WEEKLY_BONUS_XP : DAILY_BONUS_XP, kind: 'task' };
   }
   const t = list[Number(index)];
   if (!t) throw Object.assign(new Error('Unknown task.'), { status: 400, expose: true });
@@ -178,17 +167,16 @@ function claim(user, scope, index) {
   t.claimed = true;
   user.balance += t.reward;
   user.stats.tasksDone = (user.stats.tasksDone || 0) + 1;
-  return t.reward;
+  return { reward: t.reward, xp: xpFor(scope, t.reward), kind: 'task' };
 }
 
 function view(user) {
   const T = ensure(user);
-  const strip = (t) => ({ text: t.text, kind: t.kind, progress: t.progress, target: t.target, reward: t.reward, done: t.done, claimed: t.claimed });
+  const strip = (scope) => (t) => ({ text: t.text, kind: t.kind, progress: t.progress, target: t.target, reward: t.reward, xp: xpFor(scope, t.reward), done: t.done, claimed: t.claimed });
   return {
-    level: user.level, xp: user.xp, xpToNext: xpToNext(user.level), nextLevelReward: levelReward(user.level + 1),
-    daily: T.daily.map(strip), dailyBonus: { amount: DAILY_BONUS, claimed: T.dailyBonus },
-    weekly: T.weekly.map(strip), weeklyBonus: { amount: WEEKLY_BONUS, claimed: T.weeklyBonus },
-    quick: T.quick.map(strip), quickClaims: T.quickClaims, quickStreak: QUICK_STREAK, quickStreakBonus: QUICK_STREAK_BONUS, quickMinBet: QUICK_MIN_BET,
+    daily: T.daily.map(strip('daily')), dailyBonus: { amount: DAILY_BONUS, xp: DAILY_BONUS_XP, claimed: T.dailyBonus },
+    weekly: T.weekly.map(strip('weekly')), weeklyBonus: { amount: WEEKLY_BONUS, xp: WEEKLY_BONUS_XP, claimed: T.weeklyBonus },
+    quick: T.quick.map(strip('quick')), quickClaims: T.quickClaims, quickStreak: QUICK_STREAK, quickStreakBonus: QUICK_STREAK_BONUS, quickMinBet: QUICK_MIN_BET,
     dailyResetAt: new Date(T.day + 'T00:00:00.000Z').getTime() + DAY,
     weeklyResetAt: weekStart() + 7 * DAY,
   };
@@ -201,4 +189,4 @@ function claimable(user) {
   return any(T.daily) || any(T.weekly) || any(T.quick) || (!T.dailyBonus && T.daily.every((t) => t.claimed)) || (!T.weeklyBonus && T.weekly.every((t) => t.claimed));
 }
 
-module.exports = { track, claim, view, claimable, ensure, xpToNext, GAME_NAMES, LIVE_GAMES };
+module.exports = { track, claim, view, claimable, ensure, GAME_NAMES, LIVE_GAMES };

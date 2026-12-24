@@ -16,10 +16,16 @@ module.exports = {
   // number JavaScript can count exactly, so huge bets never round wrong.
   maxBet: Number.MAX_SAFE_INTEGER,
 
-  // Velvet Lottery: one winner takes the prize. Drawn every week when Sunday ends (UTC),
-  // which is Sunday evening in the US. The offset is what makes the week end on a Sunday.
-  lotteryPrize: 1000000,
-  lotteryTicketPrice: 1000,
+  // Seasons. Starting the server with a higher id than the saved data resets every
+  // balance once and starts a new Season Pass (see server/season.js). The season ends
+  // at 00:00 UTC on a Monday, which is Sunday evening in the US.
+  season: { id: 2, name: 'Frostfall', endsAt: Date.parse('2027-03-01T00:00:00Z') },
+
+  // Velvet Lottery: one winner takes the whole pot. The pot starts at the seed and every
+  // ticket bought adds its price. Drawn every week when Sunday ends (UTC), which is
+  // Sunday evening in the US. The offset is what makes the week end on a Sunday.
+  lotterySeed: 50000,
+  lotteryTicketPrice: 500,
   lotteryEveryMs: Number(process.env.LOTTERY_EVERY_MS) || 7 * 24 * 60 * 60 * 1000,
   lotteryOffsetMs: 4 * 24 * 60 * 60 * 1000,
 

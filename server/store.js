@@ -48,6 +48,23 @@ class Store {
     this.data.sessions = this.data.sessions || {};
   }
 
+  // A one-time copy of everything as it is now, kept next to the live data under its own
+  // name. The first copy with a given tag is never overwritten. Returns where it went.
+  async backup(tag) {
+    const json = JSON.stringify(this.data);
+    if (this.remote) {
+      const key = `${this.remote.key}:backup:${tag}`;
+      await this.redis(['SET', key, json, 'NX']);
+      return key;
+    }
+    const file = this.file.replace(/\.json$/i, '') + `.backup-${tag}.json`;
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, json);
+    }
+    return file;
+  }
+
   save() {
     this.dirty = true;
     if (this.timer) return;

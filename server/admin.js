@@ -88,7 +88,7 @@ function createAdmin({ db, cfg, getLive }) {
 
   const log = () => db.data.adminLog || [];
 
-  return { isAdmin, banInfo, list, ban, unban, log, DURATIONS };
+  return { isAdmin, banInfo, list, ban, unban, log, note: addLog, DURATIONS };
 }
 
 module.exports = createAdmin;

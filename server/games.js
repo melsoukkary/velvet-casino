@@ -201,6 +201,82 @@ const SCRATCH_PRIZES = [
 ];
 const SCRATCH_SYMS = SCRATCH_PRIZES.map((x) => x.sym);
 
+// ---------------------------------- Sic Bo -----------------------------------
+// Three dice. Multipliers include the stake. Every bet returns 97.2% (totals 10 and 11: 97.5%).
+// Small/Big/Odd/Even lose on any triple. Single: 2x, 3x or 15x for 1, 2 or 3 matching dice.
+const SICBO = {
+  small: 2, big: 2, odd: 2, even: 2, anytriple: 35, triple: 210,
+  total: { 4: 70, 5: 35, 6: 21, 7: 14, 8: 10, 9: 8.4, 10: 7.8, 11: 7.8, 12: 8.4, 13: 10, 14: 14, 15: 21, 16: 35, 17: 70 },
+  single: [0, 2, 3, 15],
+};
+const SICBO_PLAIN = ['small', 'big', 'odd', 'even', 'anytriple'];
+const sicboKey = (b) => b.type + (b.value === null ? '' : b.value);
+function sicboValidate(list) {
+  if (!Array.isArray(list) || list.length === 0 || list.length > 40) throw new GameError('Place at least one bet.');
+  const merged = new Map(); // the same spot twice counts as one bigger bet
+  for (const x of list) {
+    const type = String(x && x.type);
+    const amount = int(x.amount);
+    const value = x.value === undefined || x.value === null ? null : int(x.value);
+    if (!Number.isFinite(amount) || amount < 1) throw new GameError('Invalid bet amount.');
+    const ok = SICBO_PLAIN.includes(type) ? value === null
+      : type === 'triple' || type === 'single' ? value >= 1 && value <= 6
+        : type === 'total' ? value >= 4 && value <= 17 : false;
+    if (!ok) throw new GameError('Invalid bet.');
+    const b = { type, value, amount };
+    const k = sicboKey(b);
+    if (merged.has(k)) merged.get(k).amount += amount; else merged.set(k, b);
+  }
+  return [...merged.values()];
+}
+function sicboMult(b, dice) {
+  const [x, y, z] = dice;
+  const sum = x + y + z, triple = x === y && y === z;
+  switch (b.type) {
+    case 'small': return !triple && sum <= 10 ? SICBO.small : 0;
+    case 'big': return !triple && sum >= 11 ? SICBO.big : 0;
+    case 'odd': return !triple && sum % 2 === 1 ? SICBO.odd : 0;
+    case 'even': return !triple && sum % 2 === 0 ? SICBO.even : 0;
+    case 'anytriple': return triple ? SICBO.anytriple : 0;
+    case 'triple': return triple && x === b.value ? SICBO.triple : 0;
+    case 'total': return sum === b.value ? SICBO.total[sum] : 0;
+    case 'single': return SICBO.single[dice.filter((d) => d === b.value).length];
+    default: return 0;
+  }
+}
+const ALL_ROLLS = [];
+for (let i = 1; i <= 6; i++) for (let j = 1; j <= 6; j++) for (let k = 1; k <= 6; k++) ALL_ROLLS.push([i, j, k]);
+
+// ---------------------------------- Darts ------------------------------------
+// One dart a round. Each zone has a chance (out of 1,000) and a multiplier for each risk level.
+// RTP: low 98.3%, medium 98.1%, high 98.4%. `bands` say where a zone is drawn on the board
+// (0 = centre, 1 = outer edge of the double ring); the dart is shown somewhere inside them.
+const DARTS = {
+  zones: [
+    { id: 'bull', name: 'Bullseye', bands: [[0, 0.06]] },
+    { id: 'outer', name: 'Outer bull', bands: [[0.06, 0.14]] },
+    { id: 'treble', name: 'Treble ring', bands: [[0.55, 0.62]] },
+    { id: 'double', name: 'Double ring', bands: [[0.92, 1]] },
+    { id: 'single', name: 'Single', bands: [[0.14, 0.55], [0.62, 0.92]] },
+    { id: 'miss', name: 'Miss', bands: [[1.04, 1.15]] },
+  ],
+  risks: { // [multiplier, chance out of 1,000]
+    low: { bull: [10, 10], outer: [5, 20], treble: [2, 80], double: [1.5, 100], single: [1.1, 430], miss: [0, 360] },
+    medium: { bull: [20, 8], outer: [8, 17], treble: [3, 75], double: [1.8, 150], single: [0.5, 380], miss: [0, 370] },
+    high: { bull: [100, 4], outer: [20, 10], treble: [6, 40], double: [2.4, 60], single: [0, 450], miss: [0, 436] },
+  },
+};
+
+// --------------------------------- Red Dog -----------------------------------
+// Two cards (infinite deck, Aces high). The spread is the number of ranks strictly between them,
+// and a third card inside it wins: spread 1 pays 5:1, 2 pays 4:1, 3 pays 2:1, 4 or more 1:1.
+// You may raise (double your stake) before the third card. Cards next to each other: push.
+// A pair: a third card of the same rank pays 11:1, anything else is a push.
+// RTP 97.4% when you raise on spreads of 7 or more (the best play), 92.4% if you never raise.
+const REDDOG_PAYS = [0, 5, 4, 2];
+const rdPay = (spread) => REDDOG_PAYS[spread] || 1;
+const rdVal = (c) => (c.r === 1 ? 14 : c.r);
+
 // -------------------------------- Blackjack ----------------------------------
 function bjTotal(cards) {
   let t = 0, aces = 0;
@@ -290,6 +366,61 @@ function bestHand(cards) {
 }
 
 // =============================================================================
+
+// ----------------------------- Return to player ------------------------------
+// What each house game pays back on average, as a percentage of what is bet. Worked out from the
+// tables above wherever the maths is exact, so the Fairness page can never drift from the games.
+// `upTo`: cashing out at the full multiplier (rounding down to 2 decimals can only lower it).
+// `best`: assumes the best decisions (strategy games).
+const C = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return r; };
+const pct = (x) => Math.round(x * 10000) / 100;
+function reddogReturn(raiseFrom) { // per starting bet, raising on spreads >= raiseFrom
+  let ev = 0;
+  for (let a = 2; a <= 14; a++) for (let b = 2; b <= 14; b++) {
+    const s = Math.abs(a - b) - 1;
+    if (a === b) ev += (1 / 13) * 12 + (12 / 13); // pair: 12x on three of a kind, else push
+    else if (s === 0) ev += 1; // push
+    else { const back = (s / 13) * (1 + rdPay(s)); ev += s >= raiseFrom ? 2 * back - 1 : back; }
+  }
+  return ev / 169;
+}
+function computeRtp() {
+  const by = (obj, f) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, pct(f(v, k))]));
+  const range = (o) => ({ by: o, min: Math.min(...Object.values(o)), max: Math.max(...Object.values(o)) });
+  const W = SLOT_TOTAL_W, pc = SLOT_SYMBOLS.find((s) => s.id === 'cherry').w / W;
+  const slots = SLOT_SYMBOLS.reduce((a, s) => a + (s.w / W) ** 3 * s.pay3, 0) + 3 * pc * pc * (1 - pc) * 1.5;
+  const sicboBet = (type, value = null) => ALL_ROLLS.reduce((a, d) => a + sicboMult({ type, value }, d), 0) / ALL_ROLLS.length;
+  const totals = Object.keys(SICBO.total).map(Number);
+  const middle = (t) => t === 10 || t === 11;
+  const worst = (list, f) => pct(Math.min(...list.map(f))); // a group shows its lowest bet
+  const sicbo = {
+    'Small / Big / Odd / Even': worst(['small', 'big', 'odd', 'even'], (t) => sicboBet(t)),
+    'Any triple': pct(sicboBet('anytriple')),
+    'Exact triple': worst([1, 2, 3, 4, 5, 6], (v) => sicboBet('triple', v)),
+    'Single number': worst([1, 2, 3, 4, 5, 6], (v) => sicboBet('single', v)),
+    'Totals 4–9 and 12–17': worst(totals.filter((t) => !middle(t)), (t) => sicboBet('total', t)),
+    'Totals 10 and 11': worst([10, 11], (t) => sicboBet('total', t)),
+  };
+  return {
+    dice: { rtp: 99 }, limbo: { rtp: 99 }, crash: { rtp: 99 }, coinflip: { rtp: 98 },
+    roulette: { rtp: pct(36 / 37) },
+    keno: { ...range(by(KENO, (row, n) => row.reduce((a, m, h) => a + (m * C(Number(n), h) * C(40 - n, 10 - h)) / C(40, 10), 0))), label: 'numbers picked' },
+    wheel: range(by(WHEEL, (s) => s.reduce((a, x) => a + x, 0) / s.length)),
+    plinko: range(by(PLINKO, (m) => m.reduce((a, x, i) => a + (x * C(PLINKO_ROWS, i)) / 2 ** PLINKO_ROWS, 0))),
+    slots: { rtp: pct(slots) },
+    scratch: { rtp: pct(SCRATCH_PRIZES.reduce((a, p) => a + p.p * p.mult, 0)) },
+    mines: { rtp: 99, upTo: true }, tower: { rtp: 99, upTo: true }, chicken: { rtp: 99, upTo: true }, pump: { rtp: 99, upTo: true }, hilo: { rtp: 99, upTo: true },
+    penalty: { rtp: 97, upTo: true }, fish: { rtp: pct(FISH.rtp) },
+    dragontiger: range({ 'Dragon / Tiger': pct(12.5 / 13), Tie: pct(12 / 13) }),
+    baccarat: range({ Banker: 98.94, Player: 98.76, Tie: 85.64 }),
+    blackjack: { rtp: 99.6, best: true, note: '6 decks, dealer stands on soft 17, blackjack pays 3:2, double after split' },
+    poker: { rtp: 99.54, best: true, note: 'Full-pay Jacks or Better (9/6)' },
+    sicbo: range(sicbo),
+    darts: range(by(DARTS.risks, (t) => Object.values(t).reduce((a, [m, p]) => a + m * p, 0) / 1000)),
+    reddog: { rtp: pct(reddogReturn(7)), best: true, note: `Raise on spreads of 7 or more. Never raising: ${pct(reddogReturn(99))}%` },
+  };
+}
+const RTP = computeRtp();
 
 // hooks.onFinish(user, event) runs after every finished round (XP, tasks, live feed) and may return extra fields.
 function createEngine(cfg, achievements, hooks = {}) {
@@ -438,11 +569,15 @@ function createEngine(cfg, achievements, hooks = {}) {
     };
   }
   const drawCard = () => ({ r: rInt(13) + 1, s: rInt(4) });
+  // Switch on: no Aces or Kings. A sure guess on those pays only 0.99x, so without them
+  // every correct guess pays at least 1.07x and any cash-out is a win.
+  const luckyCard = () => ({ r: rInt(11) + 2, s: rInt(4) });
+  const edge = (c) => c.r === 1 || c.r === 13;
   H.hilo = {
     start(u, b) {
       if (u.active.hilo) throw new GameError('Finish your current round first.');
       const bet = takeBet(u, b.bet);
-      u.active.hilo = { bet, card: drawCard(), history: [], mult: 1, guesses: 0 };
+      u.active.hilo = { bet, card: lucky(u) ? luckyCard() : drawCard(), history: [], mult: 1, guesses: 0 };
       return hiloView(u.active.hilo);
     },
     guess(u, b) {
@@ -450,9 +585,10 @@ function createEngine(cfg, achievements, hooks = {}) {
       if (!s) throw new GameError('Start a round first.');
       const dir = b.dir === 'lower' ? 'lower' : b.dir === 'skip' ? 'skip' : 'higher';
       const prev = s.card;
-      const next = lucky(u) && dir !== 'skip'
-        ? bestOf(drawCard, (c) => ((dir === 'higher' ? c.r >= prev.r : c.r <= prev.r) ? 1 : -1))
-        : drawCard();
+      // (An Ace or King is still used if nothing else is right, e.g. the switch went on mid-round.)
+      const next = !lucky(u) ? drawCard()
+        : dir === 'skip' ? luckyCard()
+          : bestOf(drawCard, (c) => (!(dir === 'higher' ? c.r >= prev.r : c.r <= prev.r) ? -1 : edge(c) ? 0 : 1));
       s.history.push({ card: prev, dir });
       if (s.history.length > 30) s.history.shift();
       s.card = next;
@@ -1028,6 +1164,94 @@ function createEngine(cfg, achievements, hooks = {}) {
     state(u) { const s = u.active.poker; return s ? { state: 'dealt', hand: s.hand, bet: s.bet, hint: pokerEval(s.hand).name } : { state: 'idle' }; },
   };
 
+  // ---------------------------------- Sic Bo ---------------------------------
+  H.sicbo = {
+    roll(u, b) {
+      const bets = sicboValidate(b.bets);
+      const total = bets.reduce((a, x) => a + x.amount, 0);
+      const bet = takeBet(u, total);
+      const pay = (d) => bets.reduce((a, x) => a + x.amount * sicboMult(x, d), 0);
+      let dice = [rInt(6) + 1, rInt(6) + 1, rInt(6) + 1];
+      if (lucky(u)) { // a random roll among those that pay more than the stake (or the best one)
+        const good = ALL_ROLLS.filter((d) => pay(d) > bet);
+        dice = good.length ? good[rInt(good.length)] : ALL_ROLLS.reduce((a, d) => (pay(d) > pay(a) ? d : a), dice);
+      }
+      const sum = dice[0] + dice[1] + dice[2];
+      const hits = bets.filter((x) => sicboMult(x, dice) > 0).map(sicboKey);
+      return { dice: [...dice], sum, triple: dice[0] === dice[1] && dice[1] === dice[2], hits, ...finish(u, 'sicbo', bet, pay(dice), `${dice.join('-')} (${sum})`) };
+    },
+  };
+
+  // ---------------------------------- Darts ----------------------------------
+  H.darts = {
+    throw(u, b) {
+      const risk = DARTS.risks[b.risk] ? b.risk : 'medium';
+      const table = DARTS.risks[risk];
+      const bet = takeBet(u, b.bet);
+      const ids = DARTS.zones.map((z) => z.id);
+      // Switch on: only zones that pay more than the stake, at their usual relative chances.
+      const pool = lucky(u) ? ids.filter((id) => table[id][0] > 1) : ids;
+      let x = rInt(pool.reduce((a, id) => a + table[id][1], 0));
+      let zone = pool[pool.length - 1];
+      for (const id of pool) { if (x < table[id][1]) { zone = id; break; } x -= table[id][1]; }
+      // Where the dart lands inside that zone (evenly over its area), for the animation.
+      const bands = DARTS.zones.find((z) => z.id === zone).bands;
+      const area = (bd) => bd[1] ** 2 - bd[0] ** 2;
+      let y = rFloat() * bands.reduce((a, bd) => a + area(bd), 0);
+      let band = bands[bands.length - 1];
+      for (const bd of bands) { if (y < area(bd)) { band = bd; break; } y -= area(bd); }
+      const r = Math.sqrt(band[0] ** 2 + rFloat() * area(band));
+      const mult = table[zone][0];
+      return { zone, multiplier: mult, r: Math.round(r * 1000) / 1000, angle: rInt(360), ...finish(u, 'darts', bet, bet * mult, `${risk} risk → ${zone} ${mult}x`) };
+    },
+  };
+
+  // --------------------------------- Red Dog ---------------------------------
+  const reddogView = (s) => ({ state: 'deciding', bet: s.bet, cards: s.cards, spread: s.spread, pays: rdPay(s.spread), chance: s.spread / 13 });
+  function reddogSettle(u, s, stake) {
+    const [lo, hi] = s.cards.map(rdVal).sort((a, b) => a - b);
+    const inside = (c) => rdVal(c) > lo && rdVal(c) < hi;
+    const third = lucky(u) ? bestOf(drawCard, (c) => (inside(c) ? 1 : -1)) : drawCard();
+    const win = inside(third);
+    const raised = stake > s.bet;
+    delete u.active.reddog;
+    return {
+      state: win ? 'won' : 'lost', cards: [...s.cards, third], spread: s.spread, pays: rdPay(s.spread), raised,
+      ...finish(u, 'reddog', stake, win ? stake * (1 + rdPay(s.spread)) : 0, `spread ${s.spread}${raised ? ', raised' : ''}: ${win ? 'inside' : 'outside'}`),
+    };
+  }
+  H.reddog = {
+    deal(u, b) {
+      if (u.active.reddog) throw new GameError('Finish your current hand first.');
+      const bet = takeBet(u, b.bet);
+      const two = () => [drawCard(), drawCard()];
+      // Switch on: never two cards next to each other (a push), so every hand can be won.
+      const cards = lucky(u) ? bestOf(two, ([p, q]) => (Math.abs(rdVal(p) - rdVal(q)) === 1 ? -1 : 1)) : two();
+      const [x, y] = cards.map(rdVal);
+      if (x === y) {
+        const third = lucky(u) ? { r: cards[0].r, s: rInt(4) } : drawCard();
+        const trips = rdVal(third) === x;
+        return { state: trips ? 'won' : 'push', pair: true, cards: [...cards, third], spread: null, ...finish(u, 'reddog', bet, trips ? bet * 12 : bet, trips ? 'pair, then three of a kind' : 'pair, push') };
+      }
+      if (Math.abs(x - y) === 1) return { state: 'push', cards, spread: 0, ...finish(u, 'reddog', bet, bet, 'cards next to each other, push') };
+      u.active.reddog = { bet, cards, spread: Math.abs(x - y) - 1 };
+      return reddogView(u.active.reddog);
+    },
+    call(u) {
+      const s = u.active.reddog;
+      if (!s) throw new GameError('Deal a hand first.');
+      return reddogSettle(u, s, s.bet);
+    },
+    raise(u) {
+      const s = u.active.reddog;
+      if (!s) throw new GameError('Deal a hand first.');
+      checkFunds(u, s.bet);
+      u.balance -= s.bet;
+      return reddogSettle(u, s, s.bet * 2);
+    },
+    state(u) { return u.active.reddog ? reddogView(u.active.reddog) : { state: 'idle' }; },
+  };
+
   function handle(user, game, action, body) {
     const g = H[game];
     if (!g || !Object.prototype.hasOwnProperty.call(g, action)) throw Object.assign(new Error('Unknown game action.'), { status: 404, expose: true });
@@ -1050,6 +1274,10 @@ function createEngine(cfg, achievements, hooks = {}) {
     scratch: SCRATCH_PRIZES.map(({ sym, mult }) => ({ sym, mult })),
     fish: FISH,
     penalty: PENALTY,
+    sicbo: SICBO,
+    darts: DARTS,
+    reddog: { pays: REDDOG_PAYS },
+    rtp: RTP,
   };
 
   return {
@@ -1063,4 +1291,4 @@ function createEngine(cfg, achievements, hooks = {}) {
 module.exports = createEngine;
 module.exports.GameError = GameError;
 module.exports.LUCK_USER = LUCK_USER;
-module.exports._test = { FISH, PENALTY, penaltyMult, pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck };
+module.exports._test = { FISH, PENALTY, penaltyMult, pokerEval, bjTotal, minesMult, bacTotal, KENO, WHEEL, CHICKEN, PUMP, SCRATCH_PRIZES, bestHand, cmpScore, newDeck, SICBO, DARTS, sicboMult, reddogReturn, RTP };

@@ -18,7 +18,10 @@ const DEFS = [
   { id: 'coin_streak', icon: '🪙', name: 'Hot Hand', desc: 'Win 5 coin flips in a row.', reward: 750 },
   { id: 'live_player', icon: '📡', name: 'Going Live', desc: 'Play a round of a live multiplayer game.', reward: 300 },
   { id: 'duelist', icon: '⚔️', name: 'Duelist', desc: 'Win 5 Coin Flip Duels.', reward: 1000 },
-  { id: 'level_10', icon: '⭐', name: 'Rising Star', desc: 'Reach level 10.', reward: 2000 },
+  { id: 'level_10', icon: '⭐', name: 'Rising Star', desc: 'Reach tier 10 on a Season Pass.', reward: 2000 },
+  { id: 'tier_25', icon: '❄️', name: 'Halfway Up', desc: 'Reach tier 25 on a Season Pass.', reward: 2500 },
+  { id: 'tier_50', icon: '🏔️', name: 'Summit', desc: 'Reach tier 50 on a Season Pass.', reward: 5000 },
+  { id: 'veteran', icon: '🎖️', name: 'Veteran', desc: 'Play in two different seasons.', reward: 1000 },
   { id: 'tasker', icon: '✅', name: 'Taskmaster', desc: 'Claim 10 daily or weekly tasks.', reward: 1000 },
   { id: 'social', icon: '🤝', name: 'Social Butterfly', desc: 'Make your first friend.', reward: 500 },
   { id: 'stylish', icon: '🛍️', name: 'Stylish', desc: 'Own 3 items from the shop.', reward: 1000 },
@@ -57,6 +60,9 @@ function check(user, ev = {}) {
   if ((user.stats.liveRounds || 0) >= 1) grant('live_player');
   if ((user.stats.duelWins || 0) >= 5) grant('duelist');
   if ((user.level || 1) >= 10) grant('level_10');
+  if ((user.level || 1) >= 25) grant('tier_25');
+  if ((user.level || 1) >= 50) grant('tier_50');
+  if (user.stats.rounds > 0 && (user.past || []).some((p) => p.rounds > 0)) grant('veteran');
   if ((user.stats.tasksDone || 0) >= 10) grant('tasker');
   if ((user.friends || []).length >= 1) grant('social');
   if (((user.cosmetics && user.cosmetics.owned) || []).length >= 3) grant('stylish');

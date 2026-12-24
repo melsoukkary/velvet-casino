@@ -27,7 +27,8 @@ const MAX_STREAMS = 1000;
 
 function err(msg, status = 400) { return Object.assign(new Error(msg), { status, expose: true }); }
 
-function createLive({ db, engine, cfg }) {
+// extraHello(key): more for the first message a page gets (the chat sends its recent messages).
+function createLive({ db, engine, cfg, extraHello = () => ({}) }) {
   const clients = new Set(); // { res, key }
   const feed = []; // recent big wins
   const userOf = (key) => db.data.users[key];
@@ -39,7 +40,8 @@ function createLive({ db, engine, cfg }) {
   function write(c, obj) { try { c.res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch { /* closed */ } }
   function broadcast(obj) { for (const c of clients) write(c, obj); }
   function sendTo(key, obj) { for (const c of clients) if (c.key === key) write(c, obj); }
-  function onlineCount() { return new Set([...clients].map((c) => c.key)).size; }
+  const onlineKeys = () => [...new Set([...clients].map((c) => c.key))];
+  function onlineCount() { return onlineKeys().length; }
   function isOnline(key) { for (const c of clients) if (c.key === key) return true; return false; }
   let presenceTimer = null;
   function presenceChanged() {
@@ -62,7 +64,7 @@ function createLive({ db, engine, cfg }) {
     const c = { res, key };
     clients.add(c);
     write(c, { type: 'hello', online: onlineCount(), feed, crash: crashSnapshot(), roulette: roulSnapshot(), duels: duelSnapshot(key), blackjack: tables.bjSnapshot(),
-      pokerLobby: poker.lobbyFor(key), horses: horses.snapshot() });
+      pokerLobby: poker.lobbyFor(key), horses: horses.snapshot(), ...extraHello(key) });
     presenceChanged();
     req.on('close', () => { clients.delete(c); presenceChanged(); });
   }
@@ -377,7 +379,7 @@ function createLive({ db, engine, cfg }) {
 
   setInterval(() => { const now = Date.now(); for (const [k, t] of lastEmote) if (now - t > 60000) lastEmote.delete(k); }, 60000).unref();
 
-  return { addClient, handle, onRound, refundInFlight, onlineCount, isOnline, notify: sendTo, broadcast, kick, EMOTES, sports, poker, horses };
+  return { addClient, handle, onRound, refundInFlight, onlineCount, onlineKeys, isOnline, notify: sendTo, broadcast, kick, EMOTES, sports, poker, horses };
 }
 
 module.exports = createLive;
