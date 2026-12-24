@@ -80,6 +80,9 @@ function rtp(game, action, body, n) {
     D('scratch', 'buy', { bet: 37 });
     D('baccarat', 'deal', { player: 37, tie: 5, banker: 11 });
     D('dragontiger', 'deal', { dragon: 37, tie: 5 });
+    D('sicbo', 'roll', { bets: [{ type: 'small', amount: 37 }, { type: 'total', value: 10, amount: 5 }, { type: 'single', value: 3, amount: 7 }] });
+    D('darts', 'throw', { bet: 37, risk: 'medium' });
+    D('reddog', 'deal', { bet: 37 }, (u, r) => H(u, 'reddog', r.spread >= 7 ? 'raise' : 'call', {}));
     D('mines', 'start', { bet: 37, mines: 3 }, (u, r, k) => (k < 3 ? H(u, 'mines', 'reveal', { tile: k }) : H(u, 'mines', 'cashout', {})));
     D('chicken', 'start', { bet: 37, mode: 'easy' }, (u, r, k) => H(u, 'chicken', k < 2 ? 'step' : 'cashout', {}));
     D('pump', 'start', { bet: 37, risk: 'low' }, (u, r, k) => H(u, 'pump', k < 2 ? 'pump' : 'cashout', {}));
@@ -122,6 +125,10 @@ function rtp(game, action, body, n) {
     W('scratch', 'scratch', 'buy', { bet: 100 });
     W('baccarat', 'baccarat', 'deal', (i) => [{ player: 100 }, { banker: 100 }, { tie: 100 }][i % 3]);
     W('dragon tiger', 'dragontiger', 'deal', (i) => [{ dragon: 100 }, { tiger: 100 }, { tie: 100 }][i % 3]);
+    W('sic bo', 'sicbo', 'roll', (i) => ({ bets: [[{ type: 'triple', value: 1 + (i % 6), amount: 100 }], [{ type: 'small', amount: 100 }], [{ type: 'total', value: 4 + (i % 14), amount: 100 }], [{ type: 'single', value: 1 + (i % 6), amount: 100 }], [{ type: 'odd', amount: 100 }, { type: 'anytriple', amount: 10 }]][i % 5] }));
+    for (const risk of ['low', 'medium', 'high']) W('darts ' + risk, 'darts', 'throw', { bet: 100, risk });
+    W('red dog call', 'reddog', 'deal', { bet: 100 }, (u) => H(u, 'reddog', 'call', {}), 500);
+    W('red dog raise', 'reddog', 'deal', { bet: 100 }, (u) => H(u, 'reddog', 'raise', {}), 500);
     W('mines 24', 'mines', 'start', { bet: 100, mines: 24 }, (u) => H(u, 'mines', 'reveal', { tile: [...Array(25).keys()].find((t) => !u.active.mines.revealed.includes(t)) }));
     W('mines 3', 'mines', 'start', { bet: 100, mines: 3 }, (u, r, k) => (k < 10 ? H(u, 'mines', 'reveal', { tile: k }) : H(u, 'mines', 'cashout', {})));
     W('tower hard', 'tower', 'start', { bet: 100, mode: 'hard' }, (u) => H(u, 'tower', 'pick', { col: 0 }));
@@ -131,6 +138,9 @@ function rtp(game, action, body, n) {
     W('fish', 'fish', 'start', { bet: 100 }, (u) => H(u, 'fish', 'shoot', { fish: 'kraken' }), 50);
     W('hilo', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k < 5 ? H(u, 'hilo', 'guess', { dir: r.card.r > 7 ? 'higher' : 'lower' }) : H(u, 'hilo', 'cashout', {})));
     W('hilo against the odds', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k < 3 ? H(u, 'hilo', 'guess', { dir: 'higher' }) : H(u, 'hilo', 'cashout', {})));
+    // A sure guess on an Ace or King pays 0.99x, so these could lose before the fix.
+    W('hilo one safe guess', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k < 1 ? H(u, 'hilo', 'guess', { dir: r.card.r <= 7 ? 'higher' : 'lower' }) : H(u, 'hilo', 'cashout', {})), 1000);
+    W('hilo skip then guess', 'hilo', 'start', { bet: 100 }, (u, r, k) => (k === 0 ? H(u, 'hilo', 'guess', { dir: 'skip' }) : k === 1 ? H(u, 'hilo', 'guess', { dir: 'higher' }) : H(u, 'hilo', 'cashout', {})), 1000);
     W('poker hold all', 'poker', 'deal', { bet: 100 }, (u) => H(u, 'poker', 'draw', { holds: [true, true, true, true, true] }));
     W('poker hold none', 'poker', 'deal', { bet: 100 }, (u) => H(u, 'poker', 'draw', { holds: [] }));
     const tryAll = (u, game, list) => { for (const [a, b] of list) { try { return H(u, game, a, b); } catch { /* not allowed now */ } } throw new Error(game + ' stuck'); };
@@ -259,6 +269,241 @@ function rtp(game, action, body, n) {
     const r = rtp('keno', 'play', { bet: 100, picks: [1, 2, 3, 4, 5] }, 100000);
     assert.ok(r > 0.9 && r < 1.05, r);
   });
+  await test('sic bo: payouts, 97.2% on every bet, validation', () => {
+    const { sicboMult, RTP } = createEngine._test;
+    const M = (type, value, dice) => sicboMult({ type, value: value ?? null }, dice);
+    assert.strictEqual(M('small', null, [1, 2, 3]), 2);
+    assert.strictEqual(M('small', null, [2, 2, 2]), 0, 'triples lose small/big/odd/even');
+    assert.strictEqual(M('big', null, [6, 5, 1]), 2);
+    assert.strictEqual(M('odd', null, [1, 1, 3]), 2);
+    assert.strictEqual(M('even', null, [3, 3, 3]), 0);
+    assert.strictEqual(M('anytriple', null, [4, 4, 4]), 35);
+    assert.strictEqual(M('triple', 4, [4, 4, 4]), 210);
+    assert.strictEqual(M('triple', 5, [4, 4, 4]), 0);
+    assert.strictEqual(M('total', 10, [3, 3, 4]), 7.8);
+    assert.deepStrictEqual([0, 1, 2, 3].map((n) => M('single', 6, [...Array(n).fill(6), ...Array(3 - n).fill(1)])), [0, 2, 3, 15]);
+    assert.ok(Object.values(RTP.sicbo.by).every((v) => v >= 97.2 && v <= 97.5), JSON.stringify(RTP.sicbo));
+    const r = rtp('sicbo', 'roll', { bets: [{ type: 'small', amount: 100 }] }, 200000);
+    assert.ok(r > 0.96 && r < 0.985, 'small ' + r);
+    const t = rtp('sicbo', 'roll', { bets: [{ type: 'total', value: 9, amount: 100 }] }, 200000);
+    assert.ok(t > 0.92 && t < 1.02, 'total 9 ' + t);
+    const u = fakeUser(1000);
+    for (const bad of [undefined, [], [{ type: 'x', amount: 5 }], [{ type: 'total', value: 3, amount: 5 }], [{ type: 'total', value: 18, amount: 5 }], [{ type: 'triple', value: 7, amount: 5 }], [{ type: 'small', amount: 0 }], [{ type: 'small', value: 2, amount: 5 }], Array(41).fill({ type: 'small', amount: 1 })]) {
+      assert.throws(() => engine.handle(u, 'sicbo', 'roll', { bets: bad }), JSON.stringify(bad));
+    }
+    assert.strictEqual(u.balance, 1000, 'bad bets cost nothing');
+    const m = engine.handle(u, 'sicbo', 'roll', { bets: [{ type: 'big', amount: 10 }, { type: 'big', amount: 15 }] });
+    assert.strictEqual(m.bet, 25, 'the same spot twice is one bet');
+    assert.ok(m.dice.length === 3 && m.dice.every((d) => d >= 1 && d <= 6) && m.sum === m.dice[0] + m.dice[1] + m.dice[2]);
+  });
+
+  await test('darts: tables add up, RTP per risk, landing spots inside the zone', () => {
+    const { DARTS, RTP } = createEngine._test;
+    for (const [risk, t] of Object.entries(DARTS.risks)) {
+      assert.strictEqual(Object.values(t).reduce((a, [, p]) => a + p, 0), 1000, risk);
+      assert.deepStrictEqual(Object.keys(t).sort(), DARTS.zones.map((z) => z.id).sort(), risk);
+      const r = rtp('darts', 'throw', { bet: 100, risk }, 200000);
+      assert.ok(Math.abs(r - RTP.darts.by[risk] / 100) < (risk === 'high' ? 0.045 : 0.015), `${risk} ${r} vs ${RTP.darts.by[risk]}`);
+    }
+    const u = fakeUser(1e9);
+    const seen = new Set();
+    for (let i = 0; i < 3000; i++) {
+      const res = engine.handle(u, 'darts', 'throw', { bet: 10, risk: 'low' });
+      const z = DARTS.zones.find((x) => x.id === res.zone);
+      assert.ok(z.bands.some(([a, b]) => res.r >= a - 0.001 && res.r <= b + 0.001), `${res.zone} at ${res.r}`);
+      assert.ok(res.angle >= 0 && res.angle < 360 && res.multiplier === DARTS.risks.low[res.zone][0]);
+      seen.add(res.zone);
+    }
+    assert.strictEqual(seen.size, 6, 'every zone gets hit');
+  });
+
+  await test('red dog: spreads, pushes, raise, resume, 97.4% with the best play', () => {
+    const { reddogReturn, RTP } = createEngine._test;
+    assert.ok(Math.abs(reddogReturn(7) - 0.9740) < 0.0005 && Math.abs(reddogReturn(99) - 0.9243) < 0.0005, reddogReturn(7));
+    for (let k = 2; k <= 12; k++) assert.ok(reddogReturn(k) <= reddogReturn(7) + 1e-12, 'raising from 7 is the best play');
+    assert.ok(RTP.reddog.rtp >= 97.3 && RTP.reddog.rtp <= 97.5, RTP.reddog.rtp);
+    // Simulate the best play: raise on 7+.
+    const u = fakeUser(1e12);
+    let antes = 0;
+    const counts = { push: 0, won: 0, lost: 0, deciding: 0 };
+    for (let i = 0; i < 200000; i++) {
+      let r = engine.handle(u, 'reddog', 'deal', { bet: 100 });
+      antes += 100;
+      counts[r.state === 'deciding' ? 'deciding' : r.state]++;
+      if (r.state === 'deciding') {
+        assert.ok(r.spread >= 1 && r.spread <= 11 && r.pays === ([0, 5, 4, 2][r.spread] || 1), JSON.stringify(r));
+        r = engine.handle(u, 'reddog', r.spread >= 7 ? 'raise' : 'call', {});
+      }
+      assert.ok(r.done);
+    }
+    const perAnte = 1 + (u.stats.won - u.stats.wagered) / antes; // what a starting bet is worth, raises included
+    assert.ok(Math.abs(perAnte - 0.974) < 0.012, 'per starting bet ' + perAnte);
+    const perWager = u.stats.won / u.stats.wagered;
+    assert.ok(perWager > 0.96 && perWager < 0.995, 'per VB bet ' + perWager);
+    assert.ok(counts.push > 0 && counts.deciding > counts.push);
+    // Rules: no hand to act on, can't deal twice, raising needs the money.
+    const p = fakeUser(150);
+    assert.throws(() => engine.handle(p, 'reddog', 'call', {}), /Deal a hand/);
+    let d;
+    do { d = engine.handle(p, 'reddog', 'deal', { bet: 100 }); if (d.done) p.balance = 150; } while (d.done);
+    assert.strictEqual(engine.handle(p, 'reddog', 'state', {}).state, 'deciding', 'a hand in progress comes back after a reload');
+    assert.throws(() => engine.handle(p, 'reddog', 'deal', { bet: 10 }), /Finish/);
+    assert.throws(() => engine.handle(p, 'reddog', 'raise', {}), /Not enough/);
+    assert.strictEqual(p.balance, 50, 'a refused raise takes nothing');
+    const end = engine.handle(p, 'reddog', 'call', {});
+    assert.ok(end.done && end.cards.length === 3 && end.bet === 100);
+  });
+
+  await test('RTP table: every house game listed, numbers match the games', () => {
+    const { RTP } = createEngine._test;
+    const tasks = require('../server/tasks');
+    const live = new Set([...tasks.LIVE_GAMES, 'sports']);
+    for (const id of Object.keys(tasks.GAME_NAMES).filter((g) => !live.has(g))) {
+      const e = RTP[id];
+      assert.ok(e && (e.rtp || e.by), 'RTP for ' + id);
+      for (const v of e.by ? Object.values(e.by) : [e.rtp]) assert.ok(v > 85 && v < 100, `${id} ${v}`);
+    }
+    // Simulations agree with the published figures.
+    assert.ok(Math.abs(rtp('plinko', 'drop', { bet: 100, risk: 'low' }, 200000) - RTP.plinko.by.low / 100) < 0.01);
+    assert.ok(Math.abs(rtp('wheel', 'spin', { bet: 100, risk: 'low' }, 200000) - RTP.wheel.by.low / 100) < 0.01);
+    assert.ok(Math.abs(rtp('keno', 'play', { bet: 100, picks: [1, 2] }, 200000) - RTP.keno.by[2] / 100) < 0.02);
+    assert.ok(Math.abs(rtp('scratch', 'buy', { bet: 100 }, 300000) - RTP.scratch.rtp / 100) < 0.025);
+    // Rakeback (0.2% at most) stays below every house edge.
+    const vip = require('../server/vip');
+    const best = Math.max(...vip.TIERS.map((t) => t.rake)) * 100;
+    for (const e of Object.values(RTP)) assert.ok(100 - (e.max || e.rtp) > best, JSON.stringify(e));
+  });
+
+  await test('chat: cleaning, cooldowns, rain, shares, big wins, admin tools', () => {
+    const createChat = require('../server/chat');
+    const { clean } = createChat;
+    // Kept as typed, apart from invisible and direction-flipping characters and huge accent stacks.
+    assert.strictEqual(clean('  hi\n\nthere  <b>x</b> ', 300), 'hi there <b>x</b>');
+    assert.strictEqual(clean('ab\u202ecd\u200b', 300), 'abcd');
+    assert.strictEqual(clean('👩‍💻 ok 🏳️‍🌈', 300), '👩‍💻 ok 🏳️‍🌈', 'emoji joiners stay');
+    assert.strictEqual(clean('e\u0301\u0301\u0301\u0301\u0301\u0301', 300), 'e\u0301\u0301\u0301');
+    assert.throws(() => clean('   ', 300), /Type a message/);
+    assert.throws(() => clean('x'.repeat(301), 300), /up to 300/);
+    assert.strictEqual(clean('😀'.repeat(300), 300).length, 600, 'length counts characters, not code units');
+
+    const mk = (name, extra = {}) => ({ username: name, avatar: '🦊', level: 3, balance: 10000, cosmetics: {}, stats: { giftsSent: 0 }, history: [], friends: [], ...extra });
+    const users = { ann: mk('Ann'), bob: mk('Bob'), cat: mk('Cat'), dan: mk('Dan'), boss: mk('Boss') };
+    const db = { data: { users }, save() {} };
+    const online = new Set(['ann', 'bob', 'cat', 'boss']);
+    const sent = [], direct = [], logged = [];
+    const fakeLive = { broadcast: (m) => sent.push(m), notify: (k, m) => direct.push([k, m]), isOnline: (k) => online.has(k), onlineKeys: () => [...online] };
+    const days = {};
+    const chat = createChat({
+      db, cfg: { currencyName: 'VB', currencyShort: 'VB', admins: ['boss'] }, getLive: () => fakeLive,
+      gameIds: new Set(['dice', 'darts']), isAdmin: (u) => u.username === 'Boss', banInfo: (u) => u.ban || null,
+      giftDay: (u) => (days[u.username] = days[u.username] || { sent: 0, received: 0 }), log: (e) => logged.push(e),
+    });
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      const say = (u, text) => { now += 1000; return chat.send(u, { text }); };
+      const m = say(users.ann, 'hello @bob and @nobody_x');
+      assert.strictEqual(m.m.from.username, 'Ann');
+      assert.ok(sent.some((x) => x.type === 'chat' && x.ev === 'msg' && x.m.text === 'hello @bob and @nobody_x'));
+      assert.deepStrictEqual(direct.filter(([, x]) => x.type === 'mention').map(([k]) => k), ['bob'], 'only real, online players get pinged');
+      // Cooldowns: too soon, too many, the same line twice.
+      assert.throws(() => chat.send(users.ann, { text: 'again' }), /Slow down/);
+      now += 1000;
+      assert.throws(() => chat.send(users.ann, { text: 'hello @bob and @nobody_x' }), /just sent that/);
+      for (let i = 0; i < 7; i++) say(users.ann, 'line ' + i); // 8 in 10 seconds is the most
+      assert.throws(() => say(users.ann, 'one too many'), /too fast/);
+      now += 11000;
+      say(users.ann, 'back again');
+      // Rain: Bob and Cat chatted and are online; Dan chatted but is offline; Ann is the one paying.
+      say(users.bob, 'hi');
+      say(users.cat, 'yo');
+      users.dan.history = [];
+      now += 1000;
+      chat.send(users.dan, { text: 'offline soon' });
+      assert.throws(() => chat.rain(users.ann, { amount: 499 }), /smallest rain/);
+      assert.throws(() => chat.rain(users.ann, { amount: 1e9 }), /Not enough/);
+      now += 1000;
+      const r = chat.rain(users.ann, { amount: 1001 });
+      assert.deepStrictEqual([r.n, r.each, r.cost], [2, 500, 1000], 'split evenly, the odd 1 VB stays with Ann');
+      assert.deepStrictEqual([users.ann.balance, users.bob.balance, users.cat.balance, users.dan.balance], [9000, 10500, 10500, 10000]);
+      assert.ok(direct.some(([k, x]) => k === 'cat' && x.type === 'gift' && x.rain && x.amount === 500));
+      assert.strictEqual(days.Ann.sent, 1000);
+      assert.strictEqual(users.bob.history[0].game, 'gift');
+      now += 2000;
+      assert.throws(() => chat.rain(users.ann, { amount: 1000 }), /once a minute/);
+      now += 61000;
+      online.delete('bob'); online.delete('cat');
+      assert.throws(() => chat.rain(users.ann, { amount: 1000 }), /Nobody else is chatting/);
+      online.add('bob'); online.add('cat');
+      // Shares come from real history only, once each.
+      users.ann.history.unshift({ t: 123, game: 'darts', bet: 100, payout: 2000 }, { t: 124, game: 'gift', bet: 0, payout: 0 });
+      assert.throws(() => chat.share(users.ann, { t: 999 }), /no longer in your history/);
+      assert.throws(() => chat.share(users.ann, { t: 124 }), /no longer in your history/, 'gifts are not rounds');
+      now += 1000;
+      chat.share(users.ann, { t: 123 });
+      now += 20000;
+      assert.throws(() => chat.share(users.ann, { t: 123 }), /already shared/);
+      // Huge wins get a line, at most every 15 s overall and every 2 minutes per player.
+      const before = sent.length;
+      chat.onRound(users.cat, { game: 'dice', bet: 100, payout: 15000, mult: 150 });
+      chat.onRound(users.bob, { game: 'dice', bet: 100, payout: 15000, mult: 150 });
+      now += 16000;
+      chat.onRound(users.cat, { game: 'dice', bet: 100, payout: 15000, mult: 150 });
+      chat.onRound(users.bob, { game: 'dice', bet: 50, payout: 9000, mult: 180 });
+      chat.onRound(users.bob, { game: 'dice', bet: 1e6, payout: 2e6, mult: 2 });
+      chat.onRound(users.bob, { game: 'dice', bet: 10000, payout: 250000, mult: 25 });
+      assert.deepStrictEqual(sent.slice(before).filter((x) => x.ev === 'msg').map((x) => [x.m.k, x.m.from.username]), [['big', 'Cat'], ['big', 'Bob']]);
+      chat.lotteryWin({ username: 'Dan', amount: 50000, round: 4 });
+      assert.strictEqual(sent[sent.length - 1].m.k, 'lotto');
+      // Reports reach the admin; mutes stop messages; admins can't be muted.
+      const target = chat.view(users.bob).msgs.find((x) => x.from.username === 'Ann' && x.k === 'msg');
+      assert.throws(() => chat.report(users.ann, { id: target.id }), /own message/);
+      chat.report(users.bob, { id: target.id });
+      assert.throws(() => chat.report(users.bob, { id: target.id }), /already reported/);
+      chat.report(users.cat, { id: target.id });
+      assert.deepStrictEqual(chat.reports().reports[0].by, ['Bob', 'Cat']);
+      assert.ok(direct.some(([k, x]) => k === 'boss' && x.ev === 'reports' && x.n === 1));
+      assert.strictEqual(chat.hello('boss').chat.reports, 1);
+      assert.strictEqual(chat.hello('bob').chat.reports, undefined, 'only admins see the report count');
+      assert.throws(() => chat.admin.mute(users.boss, { username: 'boss', duration: '1h' }), /admin/);
+      assert.throws(() => chat.admin.mute(users.boss, { username: 'ann', duration: '5y' }), /how long/);
+      chat.admin.mute(users.boss, { username: 'ann', duration: '10m', wipe: true });
+      assert.ok(!chat.view(users.bob).msgs.some((x) => x.from && x.from.username === 'Ann'), 'wiped');
+      assert.strictEqual(chat.reports().reports.length, 0, 'their reports went with them');
+      now += 2000;
+      assert.throws(() => chat.send(users.ann, { text: 'let me talk' }), (e) => e.status === 403 && e.extra.muted.until > now);
+      assert.throws(() => chat.rain(users.ann, { amount: 1000 }), /muted/);
+      now += 11 * 60000;
+      chat.send(users.ann, { text: 'the mute ran out' });
+      chat.admin.mute(users.boss, { username: 'ann', duration: 'perm' });
+      assert.strictEqual(chat.muteInfo(users.ann).until, null);
+      chat.admin.unmute(users.boss, { username: 'ann' });
+      assert.throws(() => chat.admin.unmute(users.boss, { username: 'ann' }), /isn't muted/);
+      // Pin, delete, clear, the size cap, the online list.
+      chat.admin.pin(users.boss, { text: '  Welcome to Frostfall!\n' });
+      assert.strictEqual(chat.view(users.bob).pin.text, 'Welcome to Frostfall!');
+      chat.admin.pin(users.boss, { text: '' });
+      assert.strictEqual(chat.view(users.bob).pin, null);
+      const del = chat.view(users.bob).msgs[0];
+      chat.admin.delete(users.boss, { id: del.id });
+      assert.throws(() => chat.admin.delete(users.boss, { id: del.id }), /already gone/);
+      assert.ok(sent.some((x) => x.ev === 'del' && x.ids.includes(del.id)));
+      for (let i = 0; i < 200; i++) { now += 1000; chat.send(users.cat, { text: 'spam ' + i }); now += 10000; }
+      assert.strictEqual(db.data.chat.msgs.length, 150, 'only the newest 150 are kept');
+      assert.strictEqual(chat.hello('bob').chat.msgs.length, 80);
+      users.bob.friends = ['cat'];
+      users.cat.history.unshift({ t: now - 1000, game: 'darts', bet: 1, payout: 0 });
+      const list = chat.online(users.bob).players;
+      assert.deepStrictEqual(list.map((p) => p.username).slice(0, 2), ['Bob', 'Cat'], 'you first, then friends');
+      assert.strictEqual(list.find((p) => p.username === 'Cat').playing, 'darts');
+      assert.ok(!('muted' in list[0]) && 'muted' in chat.online(users.boss).players[0], 'only admins see mutes');
+      chat.admin.clear(users.boss);
+      assert.strictEqual(chat.view(users.bob).msgs.length, 0);
+      assert.ok(logged.some((e) => e.action === 'chat mute') && logged.some((e) => e.action === 'chat clear'));
+    } finally { Date.now = realNow; }
+  });
+
   await test('limbo ≈ 99%', () => { const r = rtp('limbo', 'play', { bet: 100, target: 2 }, 200000); assert.ok(r > 0.96 && r < 1.02, r); });
   await test('wheel RTP per risk', () => {
     const { WHEEL } = createEngine._test;
@@ -282,7 +527,7 @@ function rtp(game, action, body, n) {
     assert.ok(towerRtp > 0.95 && towerRtp < 1.03, 'tower ' + towerRtp);
     assert.strictEqual(u.balance, 1e7 - u.stats.wagered + u.stats.won);
   });
-  await test('tasks + XP: progress, completion, claim, bonus', () => {
+  await test('tasks: progress, completion, claim, bonus, pass XP', () => {
     const tasks = require('../server/tasks');
     const u = { ...fakeUser(0), xp: 0, level: 1, tasks: null };
     tasks.ensure(u);
@@ -295,17 +540,15 @@ function rtp(game, action, body, n) {
     for (let i = 0; i < 3; i++) done = done.concat(tasks.track(u, { game: 'dice', bet: 10, payout: i === 2 ? 100 : 0, mult: 10 }).tasksCompleted.filter((x) => !x.quick));
     assert.strictEqual(done.length, 3);
     assert.throws(() => tasks.claim(u, 'daily', 'bonus'));
-    for (let i = 0; i < 3; i++) tasks.claim(u, 'daily', i);
-    assert.strictEqual(u.balance, 600 + (u.level > 1 ? 500 : 0));
+    assert.deepStrictEqual([0, 1, 2].map((i) => tasks.claim(u, 'daily', i).xp), [50, 100, 150], 'pass XP is half the VB reward');
+    assert.strictEqual(u.balance, 600, 'rounds no longer pay level-up VB');
+    assert.strictEqual(u.level, 1, 'tasks leave the tier to the Season Pass');
     assert.throws(() => tasks.claim(u, 'daily', 0));
-    assert.strictEqual(tasks.claim(u, 'daily', 'bonus'), 1000);
+    assert.deepStrictEqual(tasks.claim(u, 'daily', 'bonus'), { reward: 600, xp: 300, kind: 'task' });
     const v = tasks.view(u);
     assert.strictEqual(v.weekly.length, 3);
-    // XP: 100 XP to reach level 2 (+500 VB)
-    const u2 = { ...fakeUser(0), xp: 0, level: 1, tasks: null };
-    for (let i = 0; i < 10; i++) tasks.track(u2, { game: 'dice', bet: 0, payout: 0, mult: 0 });
-    assert.strictEqual(u2.level, 2);
-    assert.strictEqual(u2.balance, 500);
+    assert.ok(v.daily.every((t) => t.xp > 0) && v.weekly.every((t) => t.xp >= 750) && v.quick.every((t) => t.xp === 40), JSON.stringify(v.weekly));
+    assert.ok(v.weekly.every((t) => t.reward <= 3000) && v.daily.every((t) => t.reward <= 600), 'Season 2 amounts');
   });
   await test('achievements grant once with reward', () => {
     const u = fakeUser(100);
@@ -371,9 +614,9 @@ function rtp(game, action, body, n) {
     for (let n = 1; n <= 45; n++) {
       u.tasks.quick[0].done = true;
       const r = tasks.claim(u, 'quick', 0);
-      assert.ok(r >= 500, 'quick reward ' + r);
-      if (n % 10 === 0) assert.ok(r >= 3000, 'streak bonus on claim ' + n);
-      paid += r;
+      assert.ok(r.reward >= 100 && r.reward <= (n % 10 === 0 ? 950 : 200) && r.xp === 40 && r.kind === 'quick', 'quick reward ' + JSON.stringify(r));
+      if (n % 10 === 0) assert.ok(r.reward >= 850, 'streak bonus on claim ' + n);
+      paid += r.reward;
     }
     assert.strictEqual(u.balance, paid);
     assert.strictEqual(tasks.view(u).quickClaims, 45);
@@ -403,7 +646,7 @@ function rtp(game, action, body, n) {
     assert.strictEqual(off.onRound(u, { game: 'dice', bet: 1000 }, () => 0), 0);
   });
 
-  await test('lottery: tickets, weighted draw, missed deadline, banned players', () => {
+  await test('lottery: growing pot, weighted draw, missed deadline, banned players, rollover, free tickets', () => {
     const createLottery = require('../server/lottery');
     const H = 3600000;
     let now = 10 * H + 5;
@@ -411,7 +654,7 @@ function rtp(game, action, body, n) {
     for (const k of ['a', 'b', 'c']) users[k] = { ...fakeUser(50000), username: k.toUpperCase(), avatar: 'x' };
     const db = { data: { users } };
     const msgs = [];
-    const lcfg = { currencyName: 'VB', lotteryPrize: 1000000, lotteryTicketPrice: 1000, lotteryEveryMs: H };
+    const lcfg = { currencyName: 'VB', lotterySeed: 100000, lotteryTicketPrice: 1000, lotteryEveryMs: H };
     const make = () => createLottery({ db, cfg: lcfg, manual: true, clock: () => now, broadcast: (m) => msgs.push(m), isBanned: (u) => !!u.ban });
     let lot = make();
     for (const bad of [0, -3, 1.5, 'x', NaN, Infinity, undefined]) assert.throws(() => lot.buy(users.a, bad));
@@ -423,25 +666,38 @@ function rtp(game, action, body, n) {
     assert.strictEqual(users.a.history.length, 1, 'purchases in a row share a row');
     assert.strictEqual(users.a.history[0].bet, 30000);
     assert.strictEqual(lot.view(users.a).sold, 80);
+    assert.strictEqual(lot.view(users.a).prize, 180000, 'seed + every ticket sold');
     assert.strictEqual(lot.tick(), null, 'not due yet');
     // Server asleep past several deadlines: one draw, then a fresh deadline in the future.
     now += 5 * H;
     lot = make();
     const win = lot.tick((n) => { assert.strictEqual(n, 80); return 29; });
     assert.strictEqual(win.username, 'A', 'ticket 29 is the last of A\'s 30');
-    assert.strictEqual(users.a.balance, 1020000);
+    assert.strictEqual(win.amount, 180000);
+    assert.strictEqual(users.a.balance, 200000);
     assert.strictEqual(lot.tick(), null, 'only pays once');
     const v = lot.view(users.b);
-    assert.ok(v.sold === 0 && v.mine === 0 && v.round === 2 && v.remaining > 0 && v.remaining <= H && v.lastMine.count === 50);
-    assert.strictEqual(lot.takeNotice(users.a).amount, 1000000);
+    assert.ok(v.sold === 0 && v.mine === 0 && v.round === 2 && v.remaining > 0 && v.remaining <= H && v.lastMine.count === 50 && v.prize === 100000);
+    assert.strictEqual(lot.takeNotice(users.a).amount, 180000);
     assert.strictEqual(lot.takeNotice(users.a), null);
     assert.ok(msgs.some((m) => m.type === 'lotterydraw' && m.win.username === 'A'));
-    // Banned tickets are skipped; an empty draw just rolls over.
+    // Banned tickets are skipped (their price stays in the pot).
     lot.buy(users.a, 5); lot.buy(users.c, 1); users.a.ban = true; now += H;
-    assert.strictEqual(lot.tick((n) => { assert.strictEqual(n, 1); return 0; }).username, 'C');
-    now += H;
+    const cWin = lot.tick((n) => { assert.strictEqual(n, 1); return 0; });
+    assert.ok(cWin.username === 'C' && cWin.amount === 106000, JSON.stringify(cWin));
+    // No valid tickets: nobody wins and the whole pot rolls over.
+    lot.buy(users.a, 2); now += H;
     assert.strictEqual(lot.tick(), null);
     assert.strictEqual(lot.view(users.c).round, 4);
+    assert.strictEqual(lot.view(users.c).prize, 102000, 'rolled over');
+    // Free tickets are entries but don't grow the pot or cost anything.
+    const cBal = users.c.balance;
+    assert.strictEqual(lot.grant(users.c, 3), 3);
+    const fv = lot.view(users.c);
+    assert.ok(fv.mine === 3 && fv.free === 3 && fv.prize === 102000 && users.c.balance === cBal, JSON.stringify(fv));
+    now += H;
+    assert.strictEqual(lot.tick(() => 0).amount, 102000);
+    assert.strictEqual(users.c.stats.lotterySpent, 1000, 'free tickets are not spending');
     // The real schedule: weekly, always closing at 00:00 UTC on a Monday (Sunday evening in the US).
     const real = require('../server/config');
     // The first one is at least half a week away.
@@ -457,30 +713,175 @@ function rtp(game, action, body, n) {
     assert.ok(Math.abs(aWins / 4000 - 0.75) < 0.04, 'A won ' + aWins / 4000);
   });
 
-  await test('VIP tiers: cashback on losses, tier-up bonus, PvP excluded', () => {
+  await test('VIP rakeback: a slice of every bet, tier-up bonus, never beats the house edge', () => {
     const vip = require('../server/vip');
     const u = fakeUser(0);
     u.stats.wagered = 0;
     vip.ensure(u);
     assert.strictEqual(vip.view(u).tier.id, 'bronze');
-    u.stats.wagered = 1000;
-    vip.onRound(u, { game: 'dice', bet: 1000, payout: 0 });
-    assert.strictEqual(vip.view(u).cashback, 30, '3% of a 1,000 loss');
-    vip.onRound(u, { game: 'dice', bet: 1000, payout: 1500 });
-    vip.onRound(u, { game: 'pokerroom', bet: 1000, payout: 0 });
-    vip.onRound(u, { game: 'duel', bet: 1000, payout: 0 });
-    assert.strictEqual(vip.view(u).cashback, 30, 'no cashback on wins or PvP');
-    u.stats.wagered = 120000; // jumps two tiers: both bonuses paid
+    u.stats.wagered = 20000;
+    for (let i = 0; i < 20; i++) vip.onRound(u, { game: 'dice', bet: 1000, payout: i % 2 ? 1980 : 0 });
+    assert.ok(Math.abs(u.cashback - 10) < 1e-9, '0.05% of 20,000 wagered, wins and losses alike: ' + u.cashback);
+    for (const game of ['pokerroom', 'duel', 'sports']) vip.onRound(u, { game, bet: 1e6, payout: 0 });
+    assert.ok(Math.abs(u.cashback - 10) < 1e-9, 'nothing from PvP games or the Sportsbook');
+    u.stats.wagered = 300000; // jumps two tiers: both bonuses paid
     const out = vip.onRound(u, { game: 'slots', bet: 100, payout: 0 });
     assert.strictEqual(out.vipUp.id, 'gold');
-    assert.strictEqual(out.vipUp.bonus, 12500);
-    assert.strictEqual(u.balance, 12500);
-    assert.strictEqual(vip.claim(u), 33);
-    assert.strictEqual(u.balance, 12533);
+    assert.strictEqual(out.vipUp.bonus, 4000);
+    assert.strictEqual(u.balance, 4000);
+    assert.strictEqual(vip.claim(u), 10);
+    assert.strictEqual(u.balance, 4010);
     assert.throws(() => vip.claim(u));
-    const old = fakeUser(0); old.stats.wagered = 600000;
+    // The best rate is below the smallest house edge (blackjack ≈ 0.4%, video poker ≈ 0.46%, the rest 1% or more),
+    // so rakeback can never make betting pay. Season 1's cashback on losses could (12% of a lost coin flip > its 2% edge).
+    assert.ok(Math.max(...vip.TIERS.map((t) => t.rake)) <= 0.002);
+    const old = fakeUser(0); old.stats.wagered = 1500000;
     assert.strictEqual(vip.view(old).tier.id, 'platinum');
     assert.deepStrictEqual(vip.onRound(old, { game: 'dice', bet: 10, payout: 10 }), {}, 'existing players get no back-pay');
+  });
+
+  await test('new season: archive, titles, reset what should reset, keep the rest, only once', () => {
+    const createSeason = require('../server/season');
+    const shop = require('../server/shop');
+    const mk = (name, balance, rounds, extra = {}) => ({
+      ...fakeUser(balance), username: name, avatar: '🦊', createdAt: 1, level: 7, xp: 30, passHash: 'h', salt: 's',
+      stats: { ...fakeUser().stats, rounds, wagered: rounds * 100, won: rounds * 90, biggestWin: rounds * 3, jackpotWon: 5, lotteryWon: 7 },
+      friends: ['x'], cosmetics: { owned: ['frame_gold'], frame: 'frame_gold', color: null }, achievements: { first_win: 1 },
+      daily: { last: '2026-12-20', streak: 5 }, bonusWheel: { last: 123 }, cashback: 55, vipTier: 3, tasks: { day: 'x' },
+      active: { mines: {} }, pokerSeat: { table: 't', chips: 999 }, lotteryNotice: { amount: 1 }, gifts: { day: 'x', sent: 5 }, ...extra,
+    });
+    const users = { a: mk('A', 900000, 50), b: mk('B', 5000000, 10), c: mk('C', 20000, 0), d: mk('D', 7000000, 99, { ban: { until: null } }) };
+    for (let i = 0; i < 12; i++) users['p' + i] = mk('P' + i, 1000 + i, 1);
+    const db = { data: { users, sessions: { s1: { u: 'a' } }, duels: [{ id: 1 }], sportsBets: [{ id: 2 }], jackpot: { pool: 1, wins: [] },
+      lottery: { round: 9, tickets: { a: 3 }, wins: [{ username: 'A', avatar: '🦊', amount: 1e6, round: 8, t: 5, count: 1, sold: 2 }] } } };
+    const cfg = { startingBalance: 10000, currencyShort: 'VB', season: { id: 2, name: 'Frostfall', endsAt: Date.now() + 1e9 } };
+    const season = createSeason({ db, cfg, shop, isBanned: (u) => !!u.ban });
+    assert.ok(season.needsStart());
+    const entry = season.start(1000);
+    // Hall of Fame: ranked by final balance, banned players and players who never played left out.
+    assert.deepStrictEqual(entry.top.slice(0, 3).map((r) => r.username), ['B', 'A', 'P11']);
+    assert.strictEqual(entry.players, 14);
+    assert.strictEqual(entry.top.length, 10);
+    assert.strictEqual(entry.lottery[0].amount, 1e6);
+    assert.ok(!entry.top.some((r) => r.username === 'D') && !entry.biggestWins.some((r) => r.username === 'D'));
+    assert.deepStrictEqual(db.data.seasons.map((s) => s.id), [1]);
+    const p = users.b.past[0];
+    assert.ok(p.season === 1 && p.balance === 5000000 && p.level === 7 && p.rank === 1 && p.of === 14 && p.rounds === 10, JSON.stringify(p));
+    // Titles: top three, top ten, everyone who played. The best one is put on.
+    assert.ok(['title_s1_champ', 'title_s1_top10', 'title_s1_vet'].every((t) => users.b.cosmetics.owned.includes(t)));
+    assert.strictEqual(users.b.cosmetics.title, 'title_s1_champ');
+    assert.strictEqual(users.a.cosmetics.title, 'title_s1_second');
+    assert.strictEqual(users.p11.cosmetics.title, 'title_s1_third');
+    assert.strictEqual(users.p9.cosmetics.title, 'title_s1_top10');
+    assert.strictEqual(users.p0.cosmetics.title, 'title_s1_vet');
+    assert.ok(users.c.past[0].rank === null && !users.c.cosmetics.title && !users.d.cosmetics.title);
+    // Reset for everyone...
+    for (const u of Object.values(users)) {
+      assert.strictEqual(u.balance, 10000, u.username);
+      assert.ok(u.stats.rounds === 0 && u.stats.wagered === 0 && u.stats.won === 0 && u.stats.jackpotWon === 0 && !u.stats.lotteryWon && u.stats.biggestWin === 0);
+      assert.ok(u.level === 1 && u.pass.xp === 0 && u.pass.season === 2 && !u.pass.gold);
+      assert.ok(u.cashback === 0 && u.vipTier === 0 && u.tasks === null && Object.keys(u.active).length === 0 && u.gifts === null);
+      assert.ok(!u.pokerSeat && !u.lotteryNotice, 'old poker chips and lottery notices are gone');
+      assert.ok(u.history.length === 1 && u.history[0].game === 'season');
+      // ...but the account, friends, cosmetics, achievements, streak and wheel timer stay.
+      assert.ok(u.passHash === 'h' && u.friends[0] === 'x' && u.cosmetics.frame === 'frame_gold' && u.cosmetics.owned.includes('frame_gold'));
+      assert.ok(u.achievements.first_win && u.daily.streak === 5 && u.bonusWheel.last === 123);
+    }
+    assert.ok(users.d.ban, 'bans stay');
+    assert.ok(db.data.sessions.s1, 'everyone stays signed in');
+    assert.ok(db.data.duels.length === 0 && db.data.sportsBets.length === 0 && !db.data.lottery && !db.data.jackpot);
+    assert.deepStrictEqual(db.data.season, { id: 2, name: 'Frostfall', startedAt: 1000, endsAt: cfg.season.endsAt });
+    // Only once.
+    users.b.balance = 777;
+    assert.ok(!season.needsStart());
+    assert.strictEqual(season.start(2000), null);
+    assert.strictEqual(users.b.balance, 777);
+    assert.strictEqual(users.b.past.length, 1);
+    // The welcome message is for returning players, once.
+    assert.strictEqual(season.info(users.b).welcome, true);
+    season.seen(users.b);
+    assert.strictEqual(season.info(users.b).welcome, false);
+    assert.strictEqual(season.info({ username: 'new' }).welcome, false);
+    // A brand-new database just starts in the new season.
+    const empty = { data: { users: {}, sessions: {} } };
+    assert.strictEqual(createSeason({ db: empty, cfg, shop }).start(5), null);
+    assert.strictEqual(empty.data.season.id, 2);
+  });
+
+  await test('season pass: XP caps, tiers, claims, Gold Pass, bonus tiers, season end', () => {
+    const createSeason = require('../server/season');
+    const shop = require('../server/shop');
+    let now = Date.parse('2027-01-10T12:00:00Z');
+    const granted = [];
+    const cfg = { startingBalance: 10000, currencyShort: 'VB', season: { id: 2, name: 'Frostfall', endsAt: Date.parse('2027-03-01T00:00:00Z') } };
+    const s = createSeason({ db: { data: { users: {}, season: { id: 2 } } }, cfg, shop, getLottery: () => ({ grant: (u, n) => granted.push(n) }), clock: () => now });
+    const u = { ...fakeUser(0), username: 'T', avatar: '🦊', level: 1, xp: 0 };
+    s.ensure(u);
+    assert.ok(u.level === 1 && s.ready(u) === 1, 'tier 1 is ready straight away');
+    // Rounds: 10 XP for 10+ VB, 2 for less, at most 1,000 a day.
+    assert.strictEqual(s.onRound(u, { bet: 10 }).xpGained, 10);
+    assert.strictEqual(s.onRound(u, { bet: 5 }).xpGained, 2);
+    assert.strictEqual(s.onRound(u, { bet: 0 }).xpGained, 0);
+    for (let i = 0; i < 200; i++) s.onRound(u, { bet: 1e6 });
+    assert.strictEqual(u.pass.xp, 1000, 'round XP stops at 1,000 a day, whatever the bet');
+    assert.strictEqual(u.level, 2);
+    // Quick Quests are capped too; tasks aren't.
+    for (let i = 0; i < 30; i++) s.addXp(u, 40, 'quick');
+    assert.strictEqual(u.pass.xp, 1600);
+    assert.deepStrictEqual(s.addXp(u, 2500, 'task').tierUp, { tier: 5, from: 2 });
+    now += 864e5; // a new day: the caps start again
+    assert.strictEqual(s.onRound(u, { bet: 10 }).xpGained, 10);
+    // Claims: only tiers reached, only once, gold only with the Gold Pass.
+    assert.throws(() => s.claim(u, 'free', 6), /Reach tier 6/);
+    assert.throws(() => s.claim(u, 'gold', 1), /Gold Pass/);
+    assert.throws(() => s.claim(u, 'free', 0));
+    assert.throws(() => s.claim(u, 'bad', 1));
+    assert.strictEqual(s.claim(u, 'free', 1).vb, 500);
+    assert.strictEqual(u.balance, 500);
+    assert.throws(() => s.claim(u, 'free', 1), /Already/);
+    const all = s.claimAll(u); // free 2–5: a ticket, a title, 750 VB, an avatar
+    assert.ok(all.tiers === 4 && all.vb === 750 && all.tickets === 1, JSON.stringify(all));
+    assert.deepStrictEqual(granted, [1]);
+    assert.ok(u.cosmetics.owned.includes('title_snowbound') && shop.ownedAvatars(u).includes('❄️'));
+    assert.strictEqual(u.history[0].game, 'pass');
+    assert.throws(() => s.claimAll(u), /Nothing to claim/);
+    // Gold Pass: 25,000, and every gold reward already reached becomes ready.
+    assert.throws(() => s.buyGold(u), /costs/);
+    u.balance = 30000;
+    s.buyGold(u);
+    assert.strictEqual(u.balance, 5000);
+    assert.throws(() => s.buyGold(u), /already/);
+    assert.strictEqual(s.ready(u), 5);
+    assert.strictEqual(s.claimAll(u).vb, 2500);
+    assert.deepStrictEqual(granted, [1, 2]);
+    assert.ok(u.cosmetics.owned.includes('frame_icicle') && shop.ownedAvatars(u).includes('⛄'));
+    // Extra Bonus Wheel spins: tier 6 has one on each track.
+    s.addXp(u, 1000, 'task');
+    s.claimAll(u);
+    assert.strictEqual(u.bonusWheel.extra, 2);
+    // Tier 50, then bonus tiers.
+    s.addXp(u, 49000 - u.pass.xp, 'task');
+    assert.strictEqual(u.level, 50);
+    assert.strictEqual(s.addXp(u, 2500, 'task').tierUp.bonus, 2);
+    const fin = s.claimAll(u);
+    assert.ok(fin.items.some((i) => i.id === 'title_legend') && fin.items.some((i) => i.id === 'frame_frostcrown'));
+    assert.strictEqual(u.pass.bonus, 2);
+    assert.strictEqual(s.summary(u).ready, 0);
+    // After the season: no more XP and no Gold Pass, but rewards reached can still be claimed.
+    now = cfg.season.endsAt + 1;
+    assert.strictEqual(s.addXp(u, 5000, 'task').xpGained, 0);
+    assert.strictEqual(s.view(u).season.ended, true);
+    const late = { ...fakeUser(30000), username: 'L', avatar: '🦊' };
+    assert.throws(() => s.buyGold(late), /over/);
+    assert.strictEqual(s.claim(late, 'free', 1).vb, 500);
+    // Every cosmetic on the pass exists in the shop as a pass item, and none can be bought.
+    for (const t of s.TRACK) for (const r of [...t.free, ...t.gold]) if (r.type === 'item') assert.ok(shop.ITEMS.find((i) => i.id === r.id && i.pass === 2), r.id);
+    const buyer = { ...fakeUser(1e9), level: 50, cosmetics: null };
+    assert.throws(() => shop.buy(buyer, 'frame_aurora'), /Season Pass/);
+    assert.throws(() => shop.buy(buyer, 'title_s1_champ'), /past season/);
+    assert.strictEqual(shop.buy(buyer, 'title_lucky').slot, 'title');
+    assert.strictEqual(shop.look(buyer).title, 'Lucky Charm');
+    assert.strictEqual(s.TRACK.length, 50);
   });
 
   await test('live blackjack table: flow, privacy, money conservation', () => {
@@ -735,6 +1136,8 @@ function rtp(game, action, body, n) {
     await test('daily reward once per day', async () => {
       const a = await call('POST', '/api/daily');
       assert.strictEqual(a.data.reward, 1000);
+      assert.strictEqual(a.data.xp, 100, 'the daily reward also gives Season Pass XP');
+      assert.ok(a.data.user.pass.xp === 100 && a.data.user.level === 1 && a.data.user.xp === 100 && a.data.user.xpToNext === 1000, JSON.stringify(a.data.user.pass));
       assert.strictEqual((await call('POST', '/api/daily')).status, 400);
     });
     await test('every game action works over HTTP', async () => {
@@ -765,10 +1168,13 @@ function rtp(game, action, body, n) {
       assert.ok(h.data.history.length >= 10);
       const me = (await call('GET', '/api/me')).data.user;
       assert.ok(me.stats.rounds >= 10);
-      const levelRewards = Array.from({ length: me.level - 1 }, (_, i) => Math.min(5000, 250 * (i + 2))).reduce((a, b) => a + b, 0);
-      assert.strictEqual(me.balance, 11000 - me.stats.wagered + me.stats.won + levelRewards + Object.keys(me.achievements).reduce((a, id) => a + achievements.DEFS.find((d) => d.id === id).reward, 0));
+      // Rounds no longer pay level-up VB: only results and achievements move the balance.
+      assert.strictEqual(me.balance, 11000 - me.stats.wagered + me.stats.won + Object.keys(me.achievements).reduce((a, id) => a + achievements.DEFS.find((d) => d.id === id).reward, 0));
+      assert.strictEqual(me.pass.xp, 100 + 10 * me.stats.rounds, '10 XP for every round of 10+ VB');
       const lb = await call('GET', '/api/leaderboard?type=balance');
       assert.strictEqual(lb.data.rows[0].username, 'Tester_1');
+      const tiers = await call('GET', '/api/leaderboard?type=level');
+      assert.strictEqual(tiers.data.rows[0].value, me.level, 'the tier board shows Season Pass tiers');
     });
     await test('new solo games over HTTP', async () => {
       const g = async (game, action, body) => { const r = await call('POST', `/api/game/${game}/${action}`, body); assert.strictEqual(r.status, 200, `${game}/${action}: ${JSON.stringify(r.data)}`); return r.data; };
@@ -791,8 +1197,57 @@ function rtp(game, action, body, n) {
       const t = await call('GET', '/api/tasks');
       assert.strictEqual(t.status, 200);
       assert.strictEqual(t.data.daily.length, 3);
-      assert.ok(t.data.daily.every((x) => x.text && x.reward > 0));
-      assert.ok(t.data.level >= 1);
+      assert.ok(t.data.daily.every((x) => x.text && x.reward > 0 && x.xp > 0));
+      assert.ok(t.data.dailyBonus.xp > 0 && t.data.weeklyBonus.xp > 0);
+    });
+    await test('season pass over HTTP: view, claims, Gold Pass, hall', async () => {
+      const cfgRes = (await call('GET', '/api/config')).data;
+      assert.strictEqual(cfgRes.season.name, 'Frostfall');
+      const aurora = cfgRes.shop.find((i) => i.id === 'frame_aurora');
+      assert.ok(aurora.pass && aurora.passTier === 20 && aurora.passTrack === 'gold', JSON.stringify(aurora));
+      const p = (await call('GET', '/api/pass')).data.pass;
+      assert.ok(p.tiers.length === 50 && p.tier === 1 && p.ready === 1 && !p.gold && p.season.id === 2 && !p.season.ended, JSON.stringify({ ...p, tiers: undefined }));
+      assert.ok(p.tiers[0].free[0].name === '500 VB' && p.tiers[19].gold[0].name === 'Aurora' && p.today.roundCap === 1000);
+      const me = (await call('GET', '/api/me')).data.user;
+      assert.ok(me.season.name === 'Frostfall' && me.welcome === false && me.pass.ready === 1, 'a brand-new player gets no welcome-back message');
+      assert.strictEqual((await call('POST', '/api/pass/claim', { track: 'gold', tier: 1 })).status, 400, 'no Gold Pass yet');
+      assert.strictEqual((await call('POST', '/api/pass/claim', { track: 'free', tier: 2 })).status, 400, 'tier 2 not reached');
+      assert.strictEqual((await call('POST', '/api/pass/claim', { track: 'free', tier: 'x' })).status, 400);
+      const c = await call('POST', '/api/pass/claim', { track: 'free', tier: 1 });
+      assert.strictEqual(c.status, 200, JSON.stringify(c.data));
+      assert.ok(c.data.got.vb === 500 && c.data.user.balance === me.balance + 500 + (c.data.unlocked || []).reduce((a, x) => a + x.reward, 0));
+      assert.ok(c.data.pass.tiers[0].freeClaimed && c.data.user.pass.ready === 0);
+      assert.strictEqual((await call('POST', '/api/pass/claim', { track: 'free', tier: 1 })).status, 400, 'only once');
+      assert.strictEqual((await call('POST', '/api/pass/claim', { all: true })).status, 400, 'nothing else ready');
+      const g = await call('POST', '/api/pass/gold');
+      assert.ok(g.status === 400 && /25,000/.test(g.data.error), 'Gold Pass needs 25,000 VB: ' + JSON.stringify(g.data));
+      assert.deepStrictEqual((await call('GET', '/api/season/hall')).data.seasons, [], 'a brand-new site has no past seasons');
+      assert.strictEqual((await call('POST', '/api/season/seen')).data.ok, true);
+      assert.strictEqual((await call('GET', '/api/history')).data.history[0].game, 'pass');
+    });
+    await test('sic bo, darts, red dog, favorites and RTP over HTTP', async () => {
+      const g = async (game, action, body) => { const r = await call('POST', `/api/game/${game}/${action}`, body); assert.strictEqual(r.status, 200, `${game}/${action}: ${JSON.stringify(r.data)}`); return r.data; };
+      const s = await g('sicbo', 'roll', { bets: [{ type: 'big', amount: 5 }, { type: 'total', value: 11, amount: 5 }] });
+      assert.ok(s.done && s.dice.length === 3 && Array.isArray(s.hits) && s.bet === 10);
+      assert.strictEqual((await call('POST', '/api/game/sicbo/roll', { bets: [{ type: 'total', value: 2, amount: 5 }] })).status, 400);
+      const d = await g('darts', 'throw', { bet: 10, risk: 'low' });
+      assert.ok(d.done && d.zone && typeof d.r === 'number' && typeof d.angle === 'number');
+      let r = await g('reddog', 'deal', { bet: 10 });
+      if (r.state === 'deciding') {
+        assert.strictEqual((await g('reddog', 'state', {})).state, 'deciding');
+        r = await g('reddog', 'call', {});
+      }
+      assert.ok(r.done && r.cards.length >= 2);
+      const cfgRes = (await call('GET', '/api/config')).data;
+      assert.ok(cfgRes.games.rtp.sicbo.min >= 97 && cfgRes.games.darts.risks.high && cfgRes.games.rtp.reddog.best, 'the client gets the tables and RTPs');
+      let me = (await call('GET', '/api/me')).data.user;
+      assert.ok(me.recent[0] === 'reddog' && me.recent.includes('darts') && me.recent.includes('sicbo') && me.recent.length <= 8, JSON.stringify(me.recent));
+      assert.deepStrictEqual((await call('POST', '/api/prefs/fav', { id: 'darts', on: true })).data.favs, ['darts']);
+      assert.deepStrictEqual((await call('POST', '/api/prefs/fav', { id: 'sicbo', on: true })).data.favs, ['sicbo', 'darts']);
+      assert.deepStrictEqual((await call('POST', '/api/prefs/fav', { id: 'darts', on: false })).data.favs, ['sicbo']);
+      assert.strictEqual((await call('POST', '/api/prefs/fav', { id: 'nope', on: true })).status, 400);
+      me = (await call('GET', '/api/me')).data.user;
+      assert.deepStrictEqual(me.favs, ['sicbo']);
     });
     await test('live: SSE stream, duel between two players, crash bet', async () => {
       const cookieA = cookie;
@@ -957,6 +1412,98 @@ function rtp(game, action, body, n) {
         cookie = savedCookie;
       }
     });
+    await test('live chat over HTTP: messages, mentions, rain, shares, reports, admin tools', async () => {
+      const A = cookie; // Tester_1 is an admin on this test server
+      const as = async (who, ...args) => { cookie = who; return call(...args); };
+      const login = async (name) => { cookie = ''; const r = await call('POST', '/api/login', { username: name, password: 'password123' }); assert.strictEqual(r.status, 200, JSON.stringify(r.data)); return cookie; };
+      const C = await login('Friend_C');
+      const D = await login('Friend_D');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const ctrls = [];
+      const listen = async (who) => {
+        const events = [];
+        const ctrl = new AbortController();
+        const s = await fetch(base + '/api/live/stream', { headers: { Cookie: who }, signal: ctrl.signal });
+        (async () => {
+          const reader = s.body.getReader();
+          let buf = '';
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += Buffer.from(value).toString();
+              let i;
+              while ((i = buf.indexOf('\n\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2); const line = chunk.split('\n').find((l) => l.startsWith('data: ')); if (line) events.push(JSON.parse(line.slice(6))); }
+            }
+          } catch { /* aborted */ }
+        })();
+        ctrls.push(ctrl);
+        return events;
+      };
+      const evD = await listen(D);
+      const evA = await listen(A);
+      await wait(300);
+      try {
+        const hello = evD.find((e) => e.type === 'hello');
+        assert.ok(hello && hello.chat && Array.isArray(hello.chat.msgs), 'recent chat comes with the first live message');
+        const typed = 'hey @Friend_D <img src=x onerror=alert(1)> 😀';
+        const s1 = await as(C, 'POST', '/api/chat/send', { text: typed });
+        assert.strictEqual(s1.status, 200, JSON.stringify(s1.data));
+        assert.strictEqual(s1.data.m.text, typed, 'kept exactly as typed (pages show it as plain text)');
+        assert.strictEqual((await as(C, 'POST', '/api/chat/send', { text: 'too quick' })).status, 429);
+        assert.strictEqual((await as(C, 'POST', '/api/chat/send', { text: '   ' })).status, 400);
+        await wait(400);
+        assert.ok(evD.some((e) => e.type === 'chat' && e.ev === 'msg' && e.m.id === s1.data.m.id));
+        assert.ok(evD.some((e) => e.type === 'mention' && e.m.id === s1.data.m.id), 'Friend_D was pinged');
+        // Rain from C lands on D, who has chatted and is online.
+        await wait(700);
+        assert.strictEqual((await as(D, 'POST', '/api/chat/send', { text: 'hi C' })).status, 200);
+        const before = (await as(D, 'GET', '/api/me')).data.user.balance;
+        const rn = await as(C, 'POST', '/api/chat/rain', { amount: 600 });
+        assert.strictEqual(rn.status, 200, JSON.stringify(rn.data));
+        assert.deepStrictEqual([rn.data.n, rn.data.each], [1, 600]);
+        assert.strictEqual((await as(D, 'GET', '/api/me')).data.user.balance, before + 600);
+        assert.strictEqual((await as(C, 'POST', '/api/chat/rain', { amount: 600 })).status, 429, 'one rain a minute');
+        await wait(300);
+        assert.ok(evD.some((e) => e.type === 'gift' && e.rain && e.amount === 600));
+        // Share a real round, once.
+        await wait(1000);
+        assert.strictEqual((await as(C, 'POST', '/api/game/dice/roll', { bet: 10, target: 50, mode: 'over' })).status, 200);
+        const h = (await as(C, 'GET', '/api/history')).data.history.find((x) => x.game === 'dice');
+        assert.strictEqual((await as(C, 'POST', '/api/chat/share', { t: h.t })).status, 200);
+        assert.strictEqual((await as(C, 'POST', '/api/chat/share', { t: h.t })).status, 400);
+        assert.strictEqual((await as(C, 'POST', '/api/chat/share', { t: 12345 })).status, 400);
+        // Reports, then the admin tools (players get a plain 404 from those).
+        assert.strictEqual((await as(D, 'POST', '/api/chat/report', { id: s1.data.m.id })).status, 200);
+        assert.strictEqual((await as(D, 'GET', '/api/chat/reports')).status, 404);
+        assert.ok((await as(A, 'GET', '/api/chat/reports')).data.reports.some((r) => r.id === s1.data.m.id && r.by.includes('Friend_D')));
+        for (const a of ['mute', 'delete', 'clear', 'pin']) assert.strictEqual((await as(D, 'POST', `/api/chat/${a}`, { username: 'friend_c', duration: '1h', id: s1.data.m.id, text: 'x' })).status, 404, a);
+        assert.strictEqual((await as(A, 'POST', '/api/chat/mute', { username: 'friend_c', duration: '10m' })).status, 200);
+        await wait(1000);
+        const muted = await as(C, 'POST', '/api/chat/send', { text: 'am I muted?' });
+        assert.strictEqual(muted.status, 403);
+        assert.ok(muted.data.muted && muted.data.muted.until > Date.now());
+        assert.ok((await as(C, 'GET', '/api/me')).data.user.chatMute);
+        assert.strictEqual((await as(A, 'POST', '/api/chat/unmute', { username: 'friend_c' })).status, 200);
+        assert.strictEqual((await as(C, 'POST', '/api/chat/send', { text: 'free again' })).status, 200);
+        assert.strictEqual((await as(A, 'POST', '/api/chat/pin', { text: 'Be nice!' })).data.pin.text, 'Be nice!');
+        assert.strictEqual((await as(A, 'POST', '/api/chat/delete', { id: s1.data.m.id })).status, 200);
+        const view = (await as(D, 'GET', '/api/chat')).data;
+        assert.ok(!view.msgs.some((m) => m.id === s1.data.m.id) && view.pin.text === 'Be nice!' && view.muted === null);
+        assert.ok(view.msgs.some((m) => m.k === 'win' && m.game === 'dice') && view.msgs.some((m) => m.k === 'rain' && m.each === 600));
+        const on = (await as(D, 'GET', '/api/chat/online')).data;
+        assert.ok(on.players[0].username === 'Friend_D' && on.players[0].me && on.players.some((p) => p.username === 'Tester_1') && !('muted' in on.players[0]));
+        await wait(300);
+        assert.ok(evA.some((e) => e.type === 'chat' && e.ev === 'reports'), 'the admin heard about the report');
+        assert.ok(evD.some((e) => e.type === 'chat' && e.ev === 'del') && evD.some((e) => e.type === 'chat' && e.ev === 'pin'));
+        assert.strictEqual((await as(A, 'POST', '/api/chat/clear')).status, 200);
+        assert.strictEqual((await as(D, 'GET', '/api/chat')).data.msgs.length, 0);
+        assert.ok((await as(A, 'GET', '/api/admin/log')).data.log.some((e) => e.action === 'chat mute' && e.user === 'Friend_C'));
+      } finally {
+        ctrls.forEach((c) => c.abort());
+        cookie = A;
+      }
+    });
     await test('chicken, pump, scratch, dragon tiger over HTTP', async () => {
       const g = async (game, action, body) => { const r = await call('POST', `/api/game/${game}/${action}`, body); assert.strictEqual(r.status, 200, `${game}/${action}: ${JSON.stringify(r.data)}`); return r.data; };
       let c = await g('chicken', 'start', { bet: 10, mode: 'easy' });
@@ -991,7 +1538,10 @@ function rtp(game, action, body, n) {
       assert.strictEqual(b.data.user.balance, before - 3000 + (b.data.unlocked || []).reduce((a, x) => a + x.reward, 0));
       assert.strictEqual(b.data.shop.color, 'name_mint');
       assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'name_mint' })).status, 400);
-      assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'frame_prism' })).status, 400); // level-locked
+      assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'frame_prism' })).status, 400); // tier-locked
+      assert.ok(/Season Pass/.test((await call('POST', '/api/shop/buy', { id: 'frame_aurora' })).data.error), 'pass rewards are not for sale');
+      assert.strictEqual((await call('POST', '/api/shop/buy', { id: 'title_s1_champ' })).status, 400, 'hall titles are not for sale');
+      assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'title', id: 'title_lucky' })).status, 400, 'titles must be owned');
       assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'frame', id: 'frame_gold' })).status, 400); // not owned
       assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'color', id: null })).data.shop.color, null);
       assert.strictEqual((await call('POST', '/api/shop/equip', { slot: 'color', id: 'name_mint' })).status, 200);
@@ -1031,7 +1581,7 @@ function rtp(game, action, body, n) {
       assert.strictEqual((await call('GET', '/api/jackpot')).status, 404, 'the Progressive Jackpot is gone');
       const w = await call('POST', '/api/bonus-wheel');
       assert.strictEqual(w.status, 200, JSON.stringify(w.data));
-      assert.ok(w.data.prize >= 250 && w.data.user.bonusWheel.available === false);
+      assert.ok(w.data.prize >= 100 && w.data.prize <= 7500 && w.data.user.bonusWheel.available === false && w.data.user.bonusWheel.extra === 0);
       assert.strictEqual((await call('POST', '/api/bonus-wheel')).status, 400, 'cooldown');
       const t = (await call('GET', '/api/tasks')).data;
       const quick = t.quick || (t.tasks && t.tasks.quick);
@@ -1094,35 +1644,39 @@ function rtp(game, action, body, n) {
     await test('lottery and big bets over HTTP', async () => {
       const me = (await call('GET', '/api/me')).data.user;
       const l = (await call('GET', '/api/lottery')).data;
-      assert.ok(l.lottery.prize === 1000000 && l.lottery.price === 1000 && l.lottery.mine === 0 && l.notice === null);
+      assert.ok(l.lottery.prize === 50000 && l.lottery.seed === 50000 && l.lottery.price === 500 && l.lottery.mine === 0 && l.lottery.free === 0 && l.notice === null, JSON.stringify(l.lottery));
       assert.strictEqual((await call('POST', '/api/lottery/buy', { count: 1e9 })).status, 400);
       assert.strictEqual((await call('POST', '/api/lottery/buy', { count: -1 })).status, 400);
-      const n = Math.min(2, Math.floor(me.balance / 1000));
+      const n = Math.min(2, Math.floor(me.balance / 500));
       assert.ok(n >= 1, 'test player can afford a ticket: ' + me.balance);
       const b = await call('POST', '/api/lottery/buy', { count: n });
       assert.strictEqual(b.status, 200, JSON.stringify(b.data));
-      assert.strictEqual(b.data.user.balance, me.balance - n * 1000);
-      assert.strictEqual(b.data.user.net, me.net - n * 1000, 'tickets count in the net result');
+      assert.strictEqual(b.data.user.balance, me.balance - n * 500);
+      assert.strictEqual(b.data.user.net, me.net - n * 500, 'tickets count in the net result');
       assert.ok(b.data.lottery.mine === n && b.data.lottery.sold >= n);
+      assert.strictEqual(b.data.lottery.prize, 50000 + b.data.lottery.sold * 500, 'every ticket grows the pot');
       assert.strictEqual((await call('GET', '/api/config')).data.maxBet, Number.MAX_SAFE_INTEGER, 'no bet limit');
       // Any bet is allowed if you have it: only the balance stops it.
       for (const big of [10000001, 5e12, Number.MAX_SAFE_INTEGER]) {
         assert.ok(/Not enough/.test((await call('POST', '/api/game/dice/roll', { bet: big, target: 50, mode: 'over' })).data.error), big + ' is allowed if you have it');
       }
     });
-    await test('VIP + cashback over HTTP', async () => {
+    await test('VIP + rakeback over HTTP', async () => {
       const me = (await call('GET', '/api/me')).data.user;
-      assert.ok(me.vip && me.vip.tier.id && typeof me.vip.cashback === 'number', JSON.stringify(me.vip));
+      assert.ok(me.vip && me.vip.tier.id === 'bronze' && me.vip.tier.rake === 0.0005 && me.vip.tiers.length === 5 && typeof me.vip.cashback === 'number', JSON.stringify(me.vip));
       assert.strictEqual(me.isAdmin, true, 'tester_1 is the admin in tests');
-      for (let i = 0; i < 6; i++) await call('POST', '/api/game/dice/roll', { bet: 50, target: 98, mode: 'over' });
-      const v = (await call('GET', '/api/me')).data.user.vip;
-      if (v.cashback >= 1) {
-        const c = await call('POST', '/api/cashback');
-        assert.strictEqual(c.status, 200, JSON.stringify(c.data));
-        assert.strictEqual(c.data.amount, v.cashback);
-        assert.strictEqual(c.data.user.stats.cashbackClaimed >= c.data.amount, true);
-        assert.strictEqual(c.data.user.vip.cashback, 0);
+      // 2,400 wagered on safe bets: at least 1.2 VB of rakeback, win or lose.
+      for (let i = 0; i < 8; i++) {
+        const r = await call('POST', '/api/game/dice/roll', { bet: 300, target: 98, mode: 'under' });
+        assert.strictEqual(r.status, 200, JSON.stringify(r.data));
       }
+      const v = (await call('GET', '/api/me')).data.user.vip;
+      assert.ok(v.cashback >= 1, JSON.stringify(v));
+      const c = await call('POST', '/api/cashback');
+      assert.strictEqual(c.status, 200, JSON.stringify(c.data));
+      assert.strictEqual(c.data.amount, v.cashback);
+      assert.strictEqual(c.data.user.stats.cashbackClaimed >= c.data.amount, true);
+      assert.strictEqual(c.data.user.vip.cashback, 0);
       assert.strictEqual((await call('POST', '/api/cashback')).status, 400, 'nothing left to claim');
       const lb = (await call('GET', '/api/leaderboard?type=balance')).data;
       assert.ok(lb.rows[0].vip && lb.rows[0].vip.icon);
@@ -1173,6 +1727,73 @@ function rtp(game, action, body, n) {
     setTimeout(() => { try { fs.unlinkSync(dataFile); } catch { /* ignore */ } }, 600);
   }
 
+  console.log('New season at boot (file mode)');
+  await test('the update resets every player once, keeps a backup first, and welcomes them back', async () => {
+    const file = path.join(os.tmpdir(), `velvet-season-${Date.now()}.json`);
+    const backupFile = file.replace(/\.json$/, '') + '.backup-season1.json';
+    const port3 = port + 2;
+    let jar = '';
+    const req = async (method, p, body) => {
+      const r = await fetch(`http://127.0.0.1:${port3}${p}`, { method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'velvet', Cookie: jar }, body: method === 'GET' ? undefined : JSON.stringify(body || {}) });
+      const sc = r.headers.get('set-cookie');
+      if (sc) jar = sc.split(';')[0];
+      return { status: r.status, data: await r.json().catch(() => ({})) };
+    };
+    const boot = async () => {
+      const env = { ...process.env, PORT: String(port3), DATA_FILE: file, HOST: '127.0.0.1', NO_SPORTS_FEED: '1' };
+      delete env.UPSTASH_REDIS_REST_URL; delete env.UPSTASH_REDIS_REST_TOKEN;
+      const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env, stdio: 'pipe' });
+      let out = '';
+      await new Promise((res, rej) => { p.stdout.on('data', (d) => { out += d; if (/running/.test(out)) res(); }); p.on('exit', () => rej(new Error('server exited: ' + out))); setTimeout(() => rej(new Error('start timeout')), 8000); });
+      return { p, log: () => out };
+    };
+    const stop = async (s) => { await new Promise((r) => setTimeout(r, 900)); s.p.kill(); await new Promise((r) => setTimeout(r, 300)); };
+    let s = null;
+    try {
+      // Season 1 as the live site has it now: players with big balances and no season saved yet.
+      s = await boot();
+      assert.strictEqual((await req('POST', '/api/register', { username: 'Old_Timer', password: 'password123', birthYear: 2008, acceptTerms: true })).status, 200);
+      await req('POST', '/api/game/dice/roll', { bet: 10, target: 50, mode: 'over' });
+      assert.strictEqual((await req('POST', '/api/shop/buy', { id: 'name_mint' })).status, 200);
+      await stop(s);
+      const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+      delete old.season;
+      Object.assign(old.users.old_timer, { balance: 4321000, level: 12, cashback: 77, vipTier: 2, pass: undefined });
+      old.users.old_timer.stats.wagered = 999999;
+      fs.writeFileSync(file, JSON.stringify(old));
+      // The update goes live.
+      s = await boot();
+      assert.ok(/Saved a copy of Season 1/.test(s.log()) && /has started\. 1 player/.test(s.log()), s.log());
+      assert.strictEqual(JSON.parse(fs.readFileSync(backupFile, 'utf8')).users.old_timer.balance, 4321000, 'the backup holds the old data');
+      const me = (await req('GET', '/api/me')).data.user;
+      assert.ok(me, 'still signed in after the reset');
+      assert.ok(me.balance === 10000 && me.stats.wagered === 0 && me.level === 1 && me.vip.tier.id === 'bronze' && me.vip.cashback === 0, JSON.stringify(me.vip));
+      assert.ok(me.welcome === true && me.season.name === 'Frostfall', 'returning players get the welcome message');
+      assert.ok(me.past[0].balance === 4321000 && me.past[0].rank === 1 && me.past[0].level === 12, JSON.stringify(me.past));
+      assert.ok(me.cosmetics.owned.includes('name_mint') && me.cosmetics.color === 'name_mint', 'cosmetics stay');
+      assert.strictEqual(me.cosmetics.title, 'title_s1_champ');
+      const pl = (await req('GET', '/api/player?u=old_timer')).data.player;
+      assert.ok(pl.title === 'Season 1 Champion' && pl.past[0].rank === 1, JSON.stringify(pl));
+      const hall = (await req('GET', '/api/season/hall')).data.seasons;
+      assert.ok(hall.length === 1 && hall[0].top[0].username === 'Old_Timer' && hall[0].top[0].balance === 4321000 && hall[0].top[0].title === null, JSON.stringify(hall));
+      assert.strictEqual((await req('GET', '/api/history')).data.history[0].game, 'season');
+      await req('POST', '/api/season/seen');
+      assert.strictEqual((await req('GET', '/api/me')).data.user.welcome, false, 'only once');
+      await req('POST', '/api/game/dice/roll', { bet: 10, target: 50, mode: 'over' });
+      const after = (await req('GET', '/api/me')).data.user.balance;
+      await stop(s);
+      // Restarting (or a second deploy) doesn't reset again or touch the backup.
+      s = await boot();
+      assert.ok(!/has started/.test(s.log()), s.log());
+      const again = (await req('GET', '/api/me')).data.user;
+      assert.ok(again.balance === after && again.past.length === 1 && again.stats.rounds === 1, JSON.stringify(again.stats));
+      assert.strictEqual(JSON.parse(fs.readFileSync(backupFile, 'utf8')).users.old_timer.balance, 4321000);
+    } finally {
+      if (s) s.p.kill();
+      setTimeout(() => { for (const f of [file, backupFile]) try { fs.unlinkSync(f); } catch { /* ignore */ } }, 600);
+    }
+  });
+
   console.log('Upstash storage mode (mock Upstash server)');
   await test('data survives a server restart via Upstash', async () => {
     const http = require('http');
@@ -1183,9 +1804,9 @@ function rtp(game, action, body, n) {
       req.on('data', (c) => (b += c));
       req.on('end', () => {
         auth = req.headers.authorization;
-        const [cmd, key, val] = JSON.parse(b);
+        const [cmd, key, val, flag] = JSON.parse(b);
         let result = null;
-        if (cmd === 'SET') { kv[key] = val; result = 'OK'; } else if (cmd === 'GET') result = kv[key] ?? null;
+        if (cmd === 'SET' && !(flag === 'NX' && key in kv)) { kv[key] = val; result = 'OK'; } else if (cmd === 'GET') result = kv[key] ?? null;
         res.end(JSON.stringify({ result }));
       });
     });
@@ -1198,8 +1819,14 @@ function rtp(game, action, body, n) {
     };
     const base2 = `http://127.0.0.1:${port + 1}`;
     const post = (p, body) => fetch(base2 + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'velvet' }, body: JSON.stringify(body) });
+    // Season 1 data already in the database, like the live site.
+    kv['velvet-casino-db'] = JSON.stringify({ users: { old_cloud: { ...fakeUser(9e9), username: 'Old_Cloud', avatar: '🦊', createdAt: 1, passHash: 'x', salt: 'y', stats: { ...fakeUser().stats, rounds: 3 } } }, sessions: {} });
     try {
       let p = await startServer();
+      const backup = kv['velvet-casino-db:backup:season1'];
+      assert.ok(backup && JSON.parse(backup).users.old_cloud.balance === 9e9, 'a copy of Season 1 was saved before the reset');
+      const reset = JSON.parse(kv['velvet-casino-db']);
+      assert.ok(reset.season.id === 2 && reset.users.old_cloud.balance === 10000 && reset.seasons[0].top[0].username === 'Old_Cloud', 'the reset was written straight away');
       assert.strictEqual((await post('/api/register', { username: 'cloud_user', password: 'password123', birthYear: 2008, acceptTerms: true })).status, 200);
       await new Promise((r) => setTimeout(r, 5000)); // wait for debounced save
       p.kill();
@@ -1209,6 +1836,7 @@ function rtp(game, action, body, n) {
       const r = await post('/api/login', { username: 'cloud_user', password: 'password123' });
       p.kill();
       assert.strictEqual(r.status, 200, 'account still exists after restart');
+      assert.strictEqual(kv['velvet-casino-db:backup:season1'], backup, 'the backup is never overwritten');
     } finally { mock.close(); }
   });
   console.log(`\n${passed} tests passed${process.exitCode ? ', some FAILED' : ''}.`);
