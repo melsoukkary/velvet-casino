@@ -1687,9 +1687,15 @@ function rtp(game, action, body, n) {
       assert.strictEqual((await call('POST', '/api/login', { username: 'player_b', password: 'password123' })).status, 200);
       const bCookie = cookie;
       assert.strictEqual((await call('GET', '/api/admin/users')).status, 404, 'non-admin sees nothing');
+      assert.strictEqual((await call('GET', '/api/admin/stats')).status, 404, 'non-admin gets no dashboard');
       assert.strictEqual((await call('POST', '/api/admin/ban', { username: 'tester_1', duration: '1d' })).status, 404);
       assert.strictEqual((await call('GET', '/api/me')).data.user.isAdmin, false);
       cookie = adminCookie;
+      const st = await call('GET', '/api/admin/stats');
+      assert.strictEqual(st.status, 200);
+      for (const k of ['players', 'online', 'banned', 'activeToday', 'newThisWeek', 'rounds', 'wagered', 'circulation', 'chatReports']) assert.ok(Number.isFinite(st.data[k]), k + ': ' + st.data[k]);
+      assert.ok(st.data.players >= 2 && st.data.rounds > 0 && st.data.activeToday >= 1, JSON.stringify(st.data));
+      assert.ok(Array.isArray(st.data.topGames) && st.data.topGames.length <= 8 && st.data.topGames.every((g, i, a) => g.rounds > 0 && (!i || a[i - 1].rounds >= g.rounds)));
       const list = (await call('GET', '/api/admin/users?q=player')).data;
       assert.ok(list.rows.some((r) => r.username === 'Player_B') && list.totals.players >= 2, JSON.stringify(list.totals));
       assert.strictEqual((await call('POST', '/api/admin/ban', { username: 'tester_1', duration: '1d' })).status, 400, 'not yourself');
