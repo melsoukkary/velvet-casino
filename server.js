@@ -578,6 +578,7 @@ route('POST', '/api/cashback', (req, res, body, ctx) => {
 // Only accounts listed in CONFIG.admins get through; everyone else gets a plain 404.
 route('GET', '/api/admin/users', (req, res, body, ctx, url) => admin.list({ q: url.searchParams.get('q') || '', filter: url.searchParams.get('filter') || 'all' }), { auth: true, admin: true });
 route('GET', '/api/admin/log', () => ({ log: admin.log() }), { auth: true, admin: true });
+route('GET', '/api/admin/stats', () => admin.stats({ chatReports: chat.reports().reports.length }), { auth: true, admin: true });
 route('POST', '/api/admin/ban', (req, res, body, ctx) => {
   const row = admin.ban(ctx.user, body.username, body.duration, body.reason);
   db.save();
