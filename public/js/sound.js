@@ -1,8 +1,14 @@
 // Synthesized sound effects with the Web Audio API: no audio files to download.
+// Nothing ever plays before the player has clicked or tapped something on the page, and a master
+// volume (60% unless they change it) keeps every effect gentle.
 let ctx = null;
 let enabled = localStorage.getItem('vc_sound') !== 'off';
+const savedVol = localStorage.getItem('vc_volume');
+let volume = savedVol !== null && Number.isFinite(Number(savedVol)) ? Math.min(1, Math.max(0, Number(savedVol))) : 0.6;
+let master = null;
 
 function ac() {
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return null; // no autoplay
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
@@ -17,9 +23,12 @@ function ac() {
 let bus = null;
 function out(a) {
   if (bus) return bus;
+  master = a.createGain();
+  master.gain.value = volume;
+  master.connect(a.destination);
   const comp = a.createDynamicsCompressor();
   comp.threshold.value = -16; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.2;
-  comp.connect(a.destination);
+  comp.connect(master);
   const len = Math.floor(a.sampleRate * 1.3), ir = a.createBuffer(2, len, a.sampleRate);
   for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
   const rev = a.createConvolver(); rev.buffer = ir;
@@ -75,6 +84,12 @@ export const sound = {
     localStorage.setItem('vc_sound', enabled ? 'on' : 'off');
     if (enabled) this.click();
     return enabled;
+  },
+  get volume() { return volume; },
+  setVolume(v) {
+    volume = Math.min(1, Math.max(0, Number(v) || 0));
+    localStorage.setItem('vc_volume', String(volume));
+    if (master && ctx) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
   },
   click: () => tone(660, 0.05, { type: 'triangle', vol: 0.08 }),
   chip: () => { tone(1400, 0.04, { type: 'square', vol: 0.04 }); tone(1800, 0.04, { type: 'square', vol: 0.03, delay: 0.03 }); },

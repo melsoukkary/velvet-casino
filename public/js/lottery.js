@@ -5,6 +5,7 @@ import * as fx from './fx.js';
 import * as ui from './ui.js';
 import { $, $$, esc, fmt, html } from './ui.js';
 import { live } from './live.js';
+import { note } from './notify.js';
 
 const GAME = { id: 'lottery', name: 'Velvet Lottery', desc: 'Every ticket grows the pot, and one ticket wins all of it. Buy as many as you like before the draw.' };
 let data = null; // latest state from the server
@@ -115,10 +116,26 @@ export async function renderLottery(root, { state, setBalance, trackRound }) {
   });
   buyBtn.addEventListener('click', async () => {
     if (busy) return;
+    const n = count(), cost = n * data.price, bal = state.user.balance;
+    // A big share of the balance gets a second look first (all but one ticket lose).
+    if (bal > 0 && cost >= bal * 0.5) {
+      const share = Math.round((cost / bal) * 100);
+      const others = Math.max(0, data.sold - data.mine);
+      const chance = others
+        ? `Right now that would be about ${(((data.mine + n) / (data.sold + n)) * 100).toFixed(2)}% of all tickets, and it drops with every ticket other players buy before the draw.`
+        : 'Nobody else has a ticket yet, so for now yours would be the only ones, but your chance drops with every ticket other players buy before the draw.';
+      const ok = await ui.modal({
+        icon: '🎟️', title: `Spend ${share}% of your balance?`,
+        body: `<p>${plural(n, 'ticket')} cost <b class="gold">${fmt(cost)} ${esc(cur)}</b>, which leaves you <b>${fmt(bal - cost)} ${esc(cur)}</b>.</p>
+          <p class="muted" style="font-size:.88rem">Tickets can't be refunded, and every ticket but one loses. ${chance}</p>`,
+        buttons: [{ label: 'Cancel', value: null }, { label: `Buy ${plural(n, 'ticket')}`, cls: 'btn-primary', value: 'yes' }],
+      });
+      if (ok !== 'yes') return;
+    }
     busy = true;
     draw();
     try {
-      const r = await api.post('/api/lottery/buy', { count: count() });
+      const r = await api.post('/api/lottery/buy', { count: n });
       state.user = r.user;
       setBalance(r.user.balance);
       trackRound({ bet: r.cost, payout: 0 });
@@ -146,6 +163,7 @@ export function watchLottery({ state, setBalance, trackRound }) {
       if (!notice) return;
       setBalance(balance);
       trackRound({ bet: 0, payout: notice.amount });
+      note({ ic: 'trophy', text: `You won the Velvet Lottery: **+${fmt(notice.amount)} ${state.config.currencyShort}**`, href: '#/lottery' });
       sound.bigWin();
       ui.confetti(260);
       ui.modal({
@@ -162,5 +180,6 @@ export function watchLottery({ state, setBalance, trackRound }) {
     check();
     if (!state.user || !w || w.username === state.user.username) return;
     ui.toast(`<b>${esc(w.username)}</b> won the <b class="gold">${fmt(w.amount)} ${esc(state.config.currencyShort)}</b> lottery!${mine ? `<br><span class="muted">Your ${plural(mine, 'ticket')} didn't win this time.</span>` : ''}`, { icon: '🎟️', type: 'gold', ms: 8000 });
+    if (mine) note({ ic: 'flag', text: `Lottery draw: **${w.username}** won ${fmt(w.amount)} ${state.config.currencyShort}. Your ${plural(mine, 'ticket')} didn't win.`, href: '#/lottery' });
   });
 }

@@ -50,12 +50,26 @@ function apply(msg) {
   }
 }
 
+let wanted = false, retry = 0, backoff = 2000;
 export const live = {
   connect() {
+    wanted = true;
     if (es) return;
+    clearTimeout(retry);
     es = new EventSource('/api/live/stream');
-    es.onopen = () => { liveState.connected = true; emit('status', { connected: true }); };
-    es.onerror = () => { liveState.connected = false; emit('status', { connected: false }); };
+    es.onopen = () => { backoff = 2000; liveState.connected = true; emit('status', { connected: true }); };
+    es.onerror = () => {
+      liveState.connected = false;
+      emit('status', { connected: false });
+      // The browser retries by itself, except when the server answered with an error page (during
+      // a redeploy, say): then the stream is closed for good, so start a new one after a pause.
+      if (es && es.readyState === 2) {
+        es = null;
+        clearTimeout(retry);
+        retry = setTimeout(() => { if (wanted) live.connect(); }, backoff);
+        backoff = Math.min(backoff * 2, 30000);
+      }
+    };
     es.onmessage = (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
@@ -63,7 +77,7 @@ export const live = {
       emit(msg.type, msg);
     };
   },
-  disconnect() { if (es) { es.close(); es = null; liveState.connected = false; } },
+  disconnect() { wanted = false; clearTimeout(retry); if (es) { es.close(); es = null; liveState.connected = false; } },
   on(type, fn) {
     if (!listeners.has(type)) listeners.set(type, new Set());
     listeners.get(type).add(fn);

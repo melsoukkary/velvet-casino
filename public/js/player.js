@@ -39,6 +39,7 @@ export async function renderPlayer(root, name, { state, ctx, gameName, gameIcon,
   </div>`);
   root.innerHTML = '';
   root.append(el);
+  ui.fitStats(el);
 
   const acts = el.querySelector('#acts');
   function drawActs() {

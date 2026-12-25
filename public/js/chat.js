@@ -8,6 +8,7 @@ import * as ui from './ui.js';
 import { $, $$, esc, fmt, fmtSigned, html } from './ui.js';
 import { art, artColors, icon } from './art.js';
 import { live, liveState } from './live.js';
+import { note as notify } from './notify.js';
 
 const EXTRA_EMOJI = ['👍', '❤️', '😭', '🤑', '💯', '🙏', '🥶', '❄️'];
 const MAX_DOM = 150;
@@ -538,6 +539,7 @@ export function initChat(ctx) {
     updateBadge();
     const t = msg.m.text.length > 70 ? msg.m.text.slice(0, 70) + '…' : msg.m.text;
     ui.toast(`<b>${esc(msg.m.from.username)}</b> mentioned you: “${esc(t)}” <button class="linkish" data-open-chat>Open chat</button>`, { icon: '💬', type: 'gold', ms: 8000 });
+    notify({ ic: 'chat', text: `**${msg.m.from.username}** mentioned you: “${t.replace(/\*\*/g, '')}”`, act: 'chat' });
   });
   live.on('presence', updateCounts);
   live.on('hello', updateCounts);

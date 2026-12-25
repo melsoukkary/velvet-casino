@@ -46,8 +46,14 @@ import { renderPlayer } from './player.js';
 import { renderAdmin } from './admin.js';
 import { renderLottery, lobbyTicket, loadLottery, watchLottery } from './lottery.js';
 import { renderPass, renderHall, seasonWelcome, seasonLeft } from './pass.js';
-import { initChat, chatSession, chatPreview } from './chat.js';
+import { initChat, chatSession, chatPreview, openChat } from './chat.js';
 import { showRules, renderHelp, rtpText } from './help.js';
+import { initNotify, note, refreshBell } from './notify.js';
+import { initAccount } from './account.js';
+import { initPalette, openPalette } from './palette.js';
+import { initPeek } from './peek.js';
+import { renderLeaderboard } from './leaders.js';
+import { renderProfile } from './profile.js';
 
 const GAMES = [sicbo, darts, reddog, fish, penalty, chicken, slots, blackjack, roulette, crash, mines, plinko, pump, poker, scratch, baccarat, dragontiger, keno, hilo, tower, limbo, wheel, dice, coinflip];
 const NEW_GAMES = new Set(['sicbo', 'darts', 'reddog']);
@@ -67,6 +73,7 @@ function setBalance(n, animate = true) {
   if (state.user) state.user.balance = target;
   // The lobby's big balance and stats strip follow along (gifts and rain arrive while you sit there).
   $$('[data-live-balance]').forEach((x) => (x.textContent = fmt(target)));
+  fitHero();
   const el = $('#balance-amount');
   const from = state.shownBalance;
   state.shownBalance = target;
@@ -79,22 +86,55 @@ function setBalance(n, animate = true) {
     clearTimeout(box._t);
     box._t = setTimeout(() => box.classList.remove('up', 'down'), 700);
   }
-  if (!animate || Math.abs(target - from) < 2) { el.textContent = fmt(target); return; }
+  if (!animate || Math.abs(target - from) < 2) { el.textContent = fmt(target); fitBar(); return; }
+  // Fit the bar to the wider of the two numbers first, so it never spills while counting.
+  el.textContent = fmt(Math.max(from, target)); fitBar(); el.textContent = fmt(from);
   const t0 = performance.now();
   const dur = 600;
   const step = (t) => {
     const k = Math.min(1, Math.max(0, (t - t0) / dur));
     const e = 1 - Math.pow(1 - k, 3);
     el.textContent = fmt(from + (target - from) * e);
-    if (k < 1) balAnim = requestAnimationFrame(step);
+    if (k < 1) balAnim = requestAnimationFrame(step); else fitBar();
   };
   balAnim = requestAnimationFrame(step);
 }
+
+// The top bar never runs past the edge of the screen. The breakpoints in premium.css leave room
+// for a 7-digit balance; a longer one makes the least-needed buttons step aside, a step at a time.
+// Everything they hide is also in the account menu, the bell or the lobby.
+const FIT = ['fit-1', 'fit-2', 'fit-3', 'fit-4'];
+function fitBar() {
+  const nav = $('#nav');
+  if (!nav || nav.hidden) return;
+  nav.classList.remove(...FIT);
+  for (const c of FIT) {
+    if (nav.scrollWidth <= nav.clientWidth) break;
+    nav.classList.add(c);
+  }
+}
+// The lobby's big balance shrinks to fit between the curtains instead of spilling out.
+function fitHero() {
+  const b = $('.mq-amt b');
+  if (!b) return;
+  b.style.fontSize = '';
+  const row = b.parentElement, cur = b.nextElementSibling;
+  const room = row.clientWidth - (cur ? cur.offsetWidth + (parseFloat(getComputedStyle(row).columnGap) || 0) : 0);
+  // Text doesn't scale in exact proportion to its size (glyph widths get rounded), so measure again after each step.
+  let size = parseFloat(getComputedStyle(b).fontSize);
+  for (let i = 0; i < 8 && room > 0 && b.offsetWidth > room; i++) {
+    size = Math.floor(size * Math.min(room / b.offsetWidth, 0.985) * 10) / 10;
+    b.style.fontSize = size + 'px';
+  }
+}
+let fitRaf = 0;
+window.addEventListener('resize', () => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(() => { fitBar(); ui.fitStats(); }); });
 
 function showUnlocked(list) {
   for (const a of list || []) {
     sound.achievement();
     ui.toast(`<b>Achievement unlocked: ${esc(a.name)}</b><br><span class="muted">+${fmt(a.reward)} ${state.config.currencyShort} · ${esc(a.desc)}</span>`, { icon: a.icon, type: 'gold', ms: 6000 });
+    note({ ic: 'medal', text: `Achievement unlocked: **${a.name}** (+${fmt(a.reward)} ${state.config.currencyShort})`, href: '#/profile/achievements' });
     state.user.achievements[a.id] = Date.now();
   }
 }
@@ -111,6 +151,7 @@ function showProgress(res) {
       ui.confetti(160);
       ui.toast(`<b>VIP ${esc(v.name)} unlocked!</b><br><span class="muted">${v.bonus ? `+${fmt(v.bonus)} ${esc(state.config.currencyShort)} bonus · ` : ''}${rakePct(v.rake)} rakeback on every bet</span>`, { icon: v.icon, type: 'gold', ms: 7000 });
     }, 600);
+    note({ ic: 'crown', text: `**VIP ${v.name}** unlocked: ${rakePct(v.rake)} rakeback on every bet${v.bonus ? ` and a ${fmt(v.bonus)} ${state.config.currencyShort} bonus` : ''}`, href: '#/rewards' });
   }
   if (res.tierUp) showTierUp(res.tierUp);
   for (const t of res.tasksCompleted || []) {
@@ -130,6 +171,7 @@ function showTierUp(t) {
   const msg = t.bonus ? `<b>Bonus tier ${fmt(t.bonus)}!</b><br><span class="muted">A bonus reward is waiting on the <a href="#/pass">Season Pass</a></span>`
     : `<b>Tier ${t.tier} reached!</b><br><span class="muted">New rewards are waiting on the <a href="#/pass">Season Pass</a></span>`;
   ui.toast(msg, { icon: '❄️', type: 'gold', ms: 6000 });
+  note({ ic: 'pass', text: t.bonus ? `Season Pass bonus tier **${fmt(t.bonus)}** reached` : `Season Pass **tier ${t.tier}** reached: new rewards to claim`, href: '#/pass' });
   updateLevelChip();
   updateRewardsDot();
 }
@@ -145,6 +187,7 @@ function updateLevelChip() {
   const a = $('#admin-link');
   if (a) a.hidden = !state.user?.isAdmin;
   syncCoin();
+  fitBar();
 }
 
 // Owner-only switch: double-click the VB coin next to the balance. A thin light ring on the coin
@@ -190,6 +233,7 @@ function updateRewardsDot() {
   if (dot) dot.hidden = !state.user?.tasksClaimable;
   const pd = $('#pass-dot');
   if (pd) pd.hidden = !state.user?.pass?.ready;
+  refreshBell();
 }
 function updateNavAvatar() {
   const a = $('#nav-avatar');
@@ -201,6 +245,7 @@ function updateFriendsBadge() {
   const b = $('#friends-badge');
   const n = state.user?.friendRequests || 0;
   if (b) { b.hidden = !n; b.textContent = n > 9 ? '9+' : n; }
+  refreshBell();
 }
 
 // --------------------------- Session safeguards ------------------------------
@@ -212,9 +257,38 @@ const session = {
 };
 sessionStorage.setItem('vc_session_start', session.start);
 const reminderMinutes = () => Number(localStorage.getItem('vc_reminder') ?? 30);
+function setReminder(mins) {
+  localStorage.setItem('vc_reminder', mins);
+  session.lastReminder = Date.now();
+  sessionStorage.setItem('vc_session_last', session.lastReminder);
+}
+const sessionInfo = () => ({ minutes: Math.round((Date.now() - session.start) / 60000), net: session.net });
 function trackRound(res) {
   session.net += res.payout - res.bet;
   sessionStorage.setItem('vc_session_net', session.net);
+}
+
+// "This session" for the game on screen: rounds, result and best win since the browser tab opened.
+const gsKey = (id) => 'vc_gs_' + id;
+function gameSession(id) {
+  try { const s = JSON.parse(sessionStorage.getItem(gsKey(id))); if (s && typeof s.rounds === 'number') return s; } catch { /* fresh */ }
+  return { rounds: 0, net: 0, best: 0 };
+}
+function paintGameSession(id) {
+  const el = $(`#gs-strip[data-g="${id}"]`);
+  if (!el) return;
+  const s = gameSession(id), cur = esc(state.config.currencyShort);
+  el.innerHTML = `<span class="gs-k">${icon('clock')}This session</span>${s.rounds
+    ? `<b>${fmt(s.rounds)} round${s.rounds === 1 ? '' : 's'}</b><b class="${s.net > 0 ? 'win' : s.net < 0 ? 'loss' : ''}">${fmtSigned(s.net)} ${cur}</b>${s.best ? `<b class="gold" data-tip="Your biggest win in this game since you opened the site">best +${fmt(s.best)}</b>` : ''}`
+    : '<b class="muted">No rounds yet</b>'}`;
+}
+function bumpGameSession(id, res) {
+  const s = gameSession(id);
+  s.rounds++;
+  s.net += res.payout - res.bet;
+  if (res.payout > res.bet) s.best = Math.max(s.best, res.payout - res.bet);
+  try { sessionStorage.setItem(gsKey(id), JSON.stringify(s)); } catch { /* full */ }
+  paintGameSession(id);
 }
 setInterval(() => {
   const mins = reminderMinutes();
@@ -274,6 +348,7 @@ function makeCtx() {
       setBalance(res.balance);
       if (res.done) {
         trackRound(res);
+        if (self.gameId) bumpGameSession(self.gameId, res);
         state.user.stats.rounds++;
         if (effects && self.alive) ui.celebrate(res);
       }
@@ -295,9 +370,27 @@ live.on('settle', (msg) => {
   showUnlocked(r.unlocked);
   showProgress(r);
 });
-live.on('refund', (msg) => { setBalance(msg.balance); ui.toast(esc(msg.reason), { icon: '↩️' }); });
+live.on('refund', (msg) => { setBalance(msg.balance); ui.toast(esc(msg.reason), { icon: '↩️' }); note({ ic: 'undo', text: String(msg.reason || 'A bet was refunded.') }); });
 const updateOnline = () => { const el = $('#online'); if (el) el.querySelector('b').textContent = liveState.online; };
 live.on('presence', updateOnline);
+
+// Connection status: a small notice when the live connection has been down for a few seconds,
+// or the device is offline. It goes away by itself once things reconnect.
+let connTimer = 0;
+function connNotice(text) {
+  let el = $('#conn');
+  if (!text) { if (el) { el.classList.remove('in'); setTimeout(() => { if (!el.classList.contains('in')) el.remove(); }, 260); } return; }
+  if (!el) { el = html('<div class="conn" id="conn" role="status"></div>'); document.body.append(el); }
+  el.innerHTML = `<span class="conn-dot"></span>${text}`;
+  requestAnimationFrame(() => el.classList.add('in'));
+}
+live.on('status', ({ connected }) => {
+  clearTimeout(connTimer);
+  if (connected) return connNotice('');
+  connTimer = setTimeout(() => { if (state.user && !liveState.connected && !bannedShown) connNotice(navigator.onLine === false ? "You're offline. Live tables will reconnect when you're back." : 'Reconnecting to the live tables…'); }, 4000);
+});
+window.addEventListener('offline', () => { if (state.user) connNotice("You're offline. Live tables will reconnect when you're back."); });
+window.addEventListener('online', () => { if (liveState.connected || !state.user) connNotice(''); else connNotice('Reconnecting to the live tables…'); });
 
 watchLottery({ state, setBalance, trackRound });
 live.on('hello', updateOnline);
@@ -312,7 +405,11 @@ live.on('friends', (msg) => {
     sound.click();
     ui.toast(`<b>${esc(msg.from.username)}</b> sent you a friend request. <a href="#/friends">View</a>`, { icon: '👥', type: 'gold', ms: 7000 });
   }
-  if (msg.ev === 'accepted') ui.toast(`<b>${esc(msg.from.username)}</b> accepted your friend request!`, { icon: '🎉', type: 'success', ms: 6000 });
+  if (msg.ev === 'request') note({ ic: 'adduser', text: `**${msg.from.username}** sent you a friend request`, href: '#/friends' });
+  if (msg.ev === 'accepted') {
+    ui.toast(`<b>${esc(msg.from.username)}</b> accepted your friend request!`, { icon: '🎉', type: 'success', ms: 6000 });
+    note({ ic: 'friends', text: `**${msg.from.username}** accepted your friend request`, href: '#/u/' + encodeURIComponent(msg.from.username) });
+  }
 });
 
 // Duel results while you're somewhere else (e.g. a friend accepted your challenge).
@@ -325,6 +422,7 @@ live.on('duels', (msg) => {
   const won = d.winner === me;
   ui.toast(`<b>Duel vs ${esc(other)}: you ${won ? 'won' : 'lost'}!</b><br><span class="muted">${d.result === 'heads' ? '👑 Heads' : '⭐ Tails'} · ${won ? '+' + fmt(d.bet * 1.96 - d.bet) : '−' + fmt(d.bet)} ${state.config.currencyShort}</span>`,
     { icon: won ? '🏆' : '⚔️', type: won ? 'gold' : '', ms: 6000 });
+  note({ ic: won ? 'trophy' : 'dice', text: `Duel vs **${other}**: you ${won ? `won **+${fmt(d.bet * 1.96 - d.bet)}**` : `lost ${fmt(d.bet)}`} ${state.config.currencyShort}`, href: '#/play/duel' });
 });
 
 // Game invites from friends.
@@ -338,8 +436,12 @@ live.on('sportsbet', (msg) => {
   const names = b.legs.map((l) => esc(l.pickName)).join(' + ');
   if (b.status === 'won') { sound.win(); ui.confetti(80); ui.toast(`🏆 Your bet on <b>${names}</b> won <b class="gold">${fmt(b.payout)} ${esc(state.config.currencyShort)}</b>!`, { icon: '🏟️', type: 'gold', ms: 8000 }); }
   else if (b.status === 'lost') ui.toast(`Your bet on <b>${names}</b> lost.`, { icon: '🏟️', ms: 5000 });
+  const plain = b.legs.map((l) => l.pickName).join(' + ');
+  if (b.status === 'won') note({ ic: 'trophy', text: `Your sports bet on **${plain}** won **${fmt(b.payout)} ${state.config.currencyShort}**`, href: '#/play/sports' });
+  else if (b.status === 'lost') note({ ic: 'flag', text: `Your sports bet on **${plain}** lost`, href: '#/play/sports' });
 });
 live.on('invite', async (msg) => {
+  if (state.user) note({ ic: 'mail', text: msg.game === 'duel' ? `**${msg.from.username}** challenged you to a duel` : `**${msg.from.username}** invited you to ${(INVITE_NAMES[msg.game] || msg.game).replace(/^\S+ /, '')}`, href: '#/play/' + msg.game });
   if (!state.user || $('.modal-backdrop')) {
     // Don't stack pop-ups; a toast is enough.
     if (state.user) ui.toast(`<b>${esc(msg.from.username)}</b> ${msg.game === 'duel' ? 'challenged you to a duel' : `invited you to ${INVITE_NAMES[msg.game]}`}. <a href="#/play/${msg.game}">Go</a>`, { icon: '📨', type: 'gold', ms: 8000 });
@@ -388,6 +490,8 @@ live.on('gift', (msg) => {
   ui.confetti(60);
   const amt = `<b class="gold">${fmt(msg.amount)} ${esc(state.config.currencyShort)}</b>`;
   ui.toast(msg.rain ? `You caught ${amt} from <b>${esc(msg.from.username)}</b>'s rain!` : `<b>${esc(msg.from.username)}</b> sent you ${amt}! 🎁`, { icon: msg.rain ? '☔' : esc(msg.from.avatar), type: 'gold', ms: 7000 });
+  const plain = `${fmt(msg.amount)} ${state.config.currencyShort}`;
+  note({ ic: msg.rain ? 'rain' : 'gift', text: msg.rain ? `You caught **${plain}** from **${msg.from.username}**'s rain` : `**${msg.from.username}** sent you **${plain}**`, href: '#/profile/history' });
 });
 
 // Send-VB dialog, used from profiles and the Friends page.
@@ -459,13 +563,21 @@ function renderAuth() {
       <p>${GAMES.length + LIVE_GAMES.length} casino-style games (including live multiplayer with friends), daily tasks, achievements and leaderboards, all played with <b class="gold">${esc(cfg.currencyName)}</b>,
         a <b>100% fictional</b> currency. No real money, no purchases, no prizes. Just for fun.</p>
       <p class="mq-season" style="margin-top:14px">${ui.glyph('❄️')} Season ${cfg.season.id} · ${esc(cfg.season.name)} is live</p>
+      <ul class="auth-feats">
+        <li>${icon('dice')}<b>${GAMES.length + LIVE_GAMES.length} games</b><span>House games and live tables</span></li>
+        <li>${icon('pass')}<b>Season Pass</b><span>50 free tiers of rewards</span></li>
+        <li>${icon('friends')}<b>Friends and chat</b><span>Duels, invites and rain</span></li>
+        <li>${icon('shield')}<b>Play money only</b><span>No purchases, no prizes</span></li>
+      </ul>
       <p class="muted" style="font-size:.9rem;margin-top:10px">Every new player starts with ${fmt(cfg.startingBalance)} ${esc(cfg.currencyShort)} and a free 50-tier Season Pass. Ages ${cfg.minAge}+.</p>
     </div>
     <div class="panel auth-card">
-      <div class="seg" role="tablist"><button class="on" data-m="login">Log in</button><button data-m="register">Create account</button></div>
+      <div class="seg" role="tablist"><button class="on" data-m="login" role="tab" aria-selected="true">Log in</button><button data-m="register" role="tab" aria-selected="false">Create account</button></div>
+      <h2 class="auth-title">Welcome back</h2>
       <form novalidate>
-        <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" required maxlength="16"></label>
-        <label class="field"><span>Password</span><input class="input" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label>
+        <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" required maxlength="16" autocapitalize="none" spellcheck="false">
+          <small class="hint reg-only" hidden>3 to 16 letters, numbers or underscores. Other players will see it.</small></label>
+        ${ui.pwInput('password', { hint: '<small class="hint reg-only" hidden>At least 8 characters. Don\'t use a password from another site.</small>' })}
         <div class="reg-only" hidden>
           <label class="field"><span>Birth year <em class="muted" style="font-style:normal;text-transform:none">(checked, never stored)</em></span>
             <input class="input" name="birthYear" type="number" inputmode="numeric" min="1900" max="${new Date().getFullYear()}" placeholder="e.g. 2009"></label>
@@ -474,25 +586,47 @@ function renderAuth() {
         <div class="form-error" role="alert"></div>
         <button class="btn btn-primary btn-block" type="submit">Log in</button>
       </form>
+      <p class="muted auth-foot">${icon('lock')}Passwords are stored only as a salted hash. Never share yours, not even in the chat.</p>
     </div></div>`);
   view.append(el);
+  ui.wirePasswords(el);
   let mode = 'login';
   const form = $('form', el);
   const err = $('.form-error', el);
+  const submit = $('button[type=submit]', el);
+  const label = () => (mode === 'register' ? 'Create account & get ' + fmt(cfg.startingBalance) + ' ' + cfg.currencyShort : 'Log in');
   $$('.seg button', el).forEach((b) => b.addEventListener('click', (e) => {
     e.preventDefault();
     mode = b.dataset.m;
-    $$('.seg button', el).forEach((x) => x.classList.toggle('on', x === b));
-    $('.reg-only', el).hidden = mode !== 'register';
+    $$('.seg button', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+    $$('.reg-only', el).forEach((x) => (x.hidden = mode !== 'register'));
     form.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    $('button[type=submit]', el).textContent = mode === 'register' ? 'Create account & get ' + fmt(cfg.startingBalance) + ' ' + cfg.currencyShort : 'Log in';
+    $('.auth-title', el).textContent = mode === 'register' ? 'Create your account' : 'Welcome back';
+    submit.textContent = label();
     err.textContent = '';
+    $$('.input.bad', el).forEach((x) => x.classList.remove('bad'));
   }));
+  // The same rules the server checks, so mistakes show before anything is sent.
+  const problem = () => {
+    const name = form.username.value.trim();
+    if (!name) return [form.username, 'Type your username.'];
+    if (mode === 'login') return form.password.value ? null : [form.password, 'Type your password.'];
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return [form.username, 'Usernames are 3 to 16 letters, numbers or underscores.'];
+    if (form.password.value.length < 8) return [form.password, 'Your password needs at least 8 characters.'];
+    const y = Number(form.birthYear.value), now = new Date().getFullYear();
+    if (!Number.isInteger(y) || y < 1900 || y > now) return [form.birthYear, 'Please enter the year you were born.'];
+    if (!form.acceptTerms.checked) return [form.acceptTerms, `Please confirm you understand ${cfg.currencyName} are fictional.`];
+    return null;
+  };
+  form.addEventListener('input', (e) => e.target.classList.remove('bad'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
-    const btn = $('button[type=submit]', el);
+    const bad = problem();
+    if (bad) { err.textContent = bad[1]; bad[0].classList.add('bad'); bad[0].focus(); return; }
+    const btn = submit;
     btn.disabled = true;
+    btn.classList.add('loading');
     try {
       const body = { username: form.username.value.trim(), password: form.password.value };
       if (mode === 'register') Object.assign(body, { birthYear: Number(form.birthYear.value), acceptTerms: form.acceptTerms.checked });
@@ -507,7 +641,7 @@ function renderAuth() {
       if (res.user.welcome) setTimeout(() => seasonWelcome(state), 900);
     } catch (ex) {
       err.textContent = ex.message;
-    } finally { btn.disabled = false; }
+    } finally { btn.disabled = false; btn.classList.remove('loading'); }
   });
 }
 
@@ -577,6 +711,51 @@ function chatRows() {
   return list.length ? list.map((m) => `<div class="lc-row" data-key="${esc(m.id)}">${ui.who(m.from)}<span class="lc-text">${esc(m.text)}</span></div>`).join('')
     : '<p class="muted">Nobody has said anything yet. Say hi!</p>';
 }
+const tone = (n) => (n > 0 ? 'win' : n < 0 ? 'loss' : '');
+// A different house game is featured each day (the same one for everybody on that date).
+function featuredGame() {
+  const now = new Date();
+  return GAMES[Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 864e5) % GAMES.length];
+}
+// First steps for new players: accounts under two weeks old, until every step is done or it's hidden.
+const onboardKey = (u) => 'vc_onboard_' + u.username.toLowerCase();
+function onboardingCard(u) {
+  if (!u.createdAt || Date.now() - u.createdAt > 14 * 864e5 || localStorage.getItem(onboardKey(u)) === 'hidden') return '';
+  const fg = featuredGame();
+  const steps = [
+    [u.daily.streak > 0, 'Claim your daily reward', 'Tap the gift in the top bar, or open Rewards.', '#/rewards'],
+    [u.stats.rounds > 0, 'Play your first round', `Try ${fg.name}. Every game explains its rules and odds.`, '#/play/' + fg.id],
+    [(u.favs || []).length > 0, 'Star a favorite game', 'Tap the star on any game to keep it at the top of the lobby.', ''],
+    [!!u.achievements.social, 'Make a friend', 'Add someone by their username, then duel or invite them.', '#/friends'],
+    [u.level >= 2, 'Reach Season Pass tier 2', 'Rounds, tasks and the daily reward all give XP.', '#/pass'],
+  ];
+  const done = steps.filter((s) => s[0]).length;
+  if (done === steps.length) return '';
+  return `<section class="panel onb" id="onb"><div class="onb-h"><span class="ph-ic">${icon('target')}</span><div class="grow"><h3>Get started</h3><p class="muted">${done} of ${steps.length} done</p></div>
+      <button type="button" class="btn btn-sm btn-ghost" data-onb-hide>Hide</button></div>
+    <div class="progress"><i style="width:${(done / steps.length) * 100}%"></i></div>
+    <ol class="onb-list">${steps.map(([ok, t, sub, href]) => { const inner = `<i class="onb-tick">${icon(ok ? 'check' : 'target')}</i><span><b>${t}</b><small>${sub}</small></span>`;
+      return `<li class="${ok ? 'ok' : ''}">${href && !ok ? `<a href="${href}">${inner}</a>` : `<div>${inner}</div>`}</li>`; }).join('')}</ol></section>`;
+}
+// Today's play, worked out from the last 100 history entries.
+function fillDay(box, history) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const t0 = start.getTime();
+  const today = history.filter((h) => h.t >= t0 && GAME_BY_ID[h.game]);
+  const more = history.length >= 100 && history[history.length - 1].t >= t0; // there may be older ones from today
+  const net = today.reduce((t, h) => t + h.payout - h.bet, 0);
+  const best = today.reduce((b, h) => (h.payout - h.bet > (b ? b.payout - b.bet : 0) ? h : b), null);
+  const s = sessionInfo(), rem = reminderMinutes();
+  box.innerHTML = `<div class="day-grid">
+      <div><span>Rounds today</span><b>${fmt(today.length)}${more ? '+' : ''}</b></div>
+      <div><span>Result today</span><b class="${tone(net)}">${fmtSigned(net)}</b></div>
+      <div><span>Best win today</span><b class="gold">${best ? '+' + fmt(best.payout - best.bet) : '–'}</b>${best ? `<small>${esc(gameName(best.game))}</small>` : ''}</div>
+      <div><span>Playing for</span><b>${fmt(s.minutes)} min</b></div></div>
+    <p class="day-note">${icon('clock')}${rem ? `Break reminder every ${rem} min · <a href="#/profile/settings">change</a>` : '<a href="#/profile/settings">Set a break reminder</a>'}</p>`;
+  ui.fitStats(box);
+}
+
 let curtainShown = false; // the curtain only opens once per visit
 async function renderLobby(root) {
   try { state.user = (await api.get('/api/me')).user; setBalance(state.user.balance, false); updateDailyIndicator(); } catch { /* use cached */ }
@@ -585,6 +764,8 @@ async function renderLobby(root) {
   const net = u.net;
   const recent = (u.recent || []).map((id) => GAME_BY_ID[id]).filter(Boolean);
   const favs = (u.favs || []).map((id) => GAME_BY_ID[id]).filter(Boolean);
+  const fg = featuredGame();
+  const fgRtp = rtpText(fg.id, state.config);
   const el = html(`<div class="lobby">
     <section class="marquee ${curtainShown ? '' : 'opening'}">
       <div class="mq-curtain l"></div><div class="mq-curtain r"></div><div class="mq-valance"></div>
@@ -606,12 +787,21 @@ async function renderLobby(root) {
       <a href="#/rewards"><span>Tasks</span><b class="${u.tasksClaimable ? 'gold' : ''}">${u.tasksClaimable ? 'Claim now' : 'View'}</b></a>
     </div>
     <div id="lobby-lottery">${lobbyTicket(cur)}</div>
+    ${onboardingCard(u)}
     <div class="finder">
       <div class="finder-tabs" role="tablist">${FILTERS.map(([id, label]) => `<button role="tab" data-f="${id}" aria-selected="${id === 'all'}">${label}</button>`).join('')}</div>
       <label class="finder-search">${icon('search')}<input type="search" placeholder="Search games" aria-label="Search games"></label>
     </div>
     ${shelf('Jump back in', 'Games you played last', recent)}
     ${shelf('Your favorites', 'Star any game to keep it here', favs)}
+    <section class="spot-row" id="spot-row">
+      <a class="spot" href="#/play/${fg.id}" style="${artColors(fg.id)}">
+        <div class="spot-art">${art(fg.id)}</div>
+        <div class="spot-tx"><span class="spot-k">${icon('star')}Featured today</span><h2>${fg.name}</h2><p>${fg.desc}</p>
+          <div class="spot-meta">${fgRtp && /\d/.test(fgRtp) ? `<span class="gh-rtp">RTP ${esc(fgRtp)}</span>` : ''}<span class="btn btn-primary btn-sm">Play now</span></div></div></a>
+      <div class="panel day" id="day"><div class="day-h"><h3>${icon('calendar')}Your day</h3><span class="muted">${esc(new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span></div>
+        <div class="day-b">${ui.skeleton('kpis', 4)}</div></div>
+    </section>
     <section data-sec>
       <div class="section-title"><h2>Live tables</h2><span class="muted" id="lobby-online"><span class="live-dot"></span><b>${liveState.online || 1}</b> online</span></div>
       <div class="live-layout">
@@ -641,6 +831,7 @@ async function renderLobby(root) {
     });
     $$('[data-sec]', el).forEach((s) => (s.hidden = !s.querySelector('.gc:not([hidden])')));
     $('.finder-none', el).hidden = shown > 0;
+    $('#spot-row', el).hidden = filter !== 'all' || !!q; // the spotlight steps aside while you look for something
   };
   $$('.finder-tabs button', el).forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.f;
@@ -650,6 +841,14 @@ async function renderLobby(root) {
   }));
   $('.finder-search input', el).addEventListener('input', applyFilter);
   root.append(el);
+  // The big balance refits whenever its line changes width (window size, scrollbar, chat panel).
+  // It watches the label above it, whose size never depends on the number, so refitting can't loop.
+  const fitObs = new ResizeObserver(() => fitHero());
+  const fitLbl = $('.mq-label', el);
+  if (fitLbl) fitObs.observe(fitLbl);
+  $('[data-onb-hide]', el)?.addEventListener('click', () => { localStorage.setItem(onboardKey(u), 'hidden'); sound.click(); $('#onb', el).remove(); });
+  api.get('/api/history', { bg: true }).then(({ history }) => { if (el.isConnected) fillDay($('#day .day-b', el), history); })
+    .catch(() => { const b = $('#day .day-b', el); if (b) b.innerHTML = '<p class="muted">Your day will show up here after your first round.</p>'; });
   if (!$('#lobby-lottery', el).innerHTML) loadLottery().then(() => { $('#lobby-lottery', el).innerHTML = lobbyTicket(cur); }).catch(() => {});
   const stopVelvet = velvetStage($('.marquee', el), { open: opening });
   // Tiles rise into place as they scroll into view.
@@ -665,7 +864,7 @@ async function renderLobby(root) {
   };
   refreshLive();
   const offs = ['crash', 'roulette', 'duels', 'blackjack', 'pokerlobby', 'horses', 'feed', 'presence', 'hello', 'chat'].map((t) => live.on(t, refreshLive));
-  state.cleanup = () => { offs.forEach((f) => f()); stopVelvet(); io.disconnect(); };
+  state.cleanup = () => { offs.forEach((f) => f()); stopVelvet(); io.disconnect(); fitObs.disconnect(); };
   const actions = $('#hero-actions', el);
   const ready = u.pass?.ready || 0;
   actions.append(html(`<a class="btn btn-pass btn-lg" href="#/pass">${ui.glyph('❄️')} Season Pass · Tier ${u.level}${ready ? `<span class="n">${ready > 99 ? '99+' : ready}</span>` : ''}</a>`));
@@ -703,146 +902,9 @@ function statRows(s) {
   return rows;
 }
 
-// ----------------------------- Leaderboard -----------------------------------
-async function renderLeaderboard(root, type = 'balance') {
-  const types = { balance: 'Top balance', level: 'Season tier', biggestWin: 'Biggest win', wagered: 'Most wagered', achievements: 'Achievements' };
-  const el = html(`<div><div class="section-title" style="margin-top:0"><h1>Leaderboard</h1><span class="muted lb-rank"></span></div>
-    <div class="tabs">${Object.entries(types).map(([k, v]) => `<button class="btn btn-sm ${k === type ? 'btn-primary' : ''}" data-t="${k}">${v}</button>`).join('')}<a class="btn btn-sm" href="#/hall">${ui.glyph('⭐')} Season 1 Hall of Fame</a></div>
-    <div class="panel table-wrap"><div class="spinner"></div></div></div>`);
-  root.append(el);
-  $$('.tabs button', el).forEach((b) => b.addEventListener('click', () => { root.innerHTML = ''; renderLeaderboard(root, b.dataset.t); }));
-  try {
-    const data = await api.get('/api/leaderboard?type=' + type);
-    $('.lb-rank', el).textContent = `Your rank: #${data.myRank} of ${data.players}`;
-    $('.table-wrap', el).innerHTML = `<table class="table"><thead><tr><th>#</th><th>Player</th><th style="text-align:right">${types[type]}</th></tr></thead><tbody>
-      ${data.rows.map((r, i) => `<tr class="${r.username === data.me ? 'me' : ''}"><td><span class="rank r${i + 1}">${i + 1}</span></td>
-        <td>${ui.who(r, { title: true })}${r.vip ? ` <span class="vip-badge vip-${esc(r.vip.id)}" title="VIP ${esc(r.vip.name)}">${r.vip.icon}</span>` : ''}${r.username === data.me ? ' <span class="muted">(you)</span>' : ''}</td>
-        <td style="text-align:right;font-weight:800" class="${type === 'achievements' || type === 'level' ? '' : 'gold'}">${type === 'level' ? 'Tier ' : ''}${fmt(r.value)}</td></tr>`).join('')}
-      </tbody></table>`;
-  } catch (e) { $('.table-wrap', el).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
-}
-
 // ------------------------------- Profile -------------------------------------
+// The page itself is in profile.js.
 const titleName = (id) => (id ? (state.config.shop || []).find((i) => i.id === id)?.name || null : null);
-async function renderProfile(root, tab = 'stats') {
-  try { state.user = (await api.get('/api/me')).user; } catch { /* cached */ }
-  const u = state.user;
-  const cfg = state.config;
-  const s = u.stats;
-  const el = html(`<div>
-    <div class="panel profile-head">
-      <div class="big-avatar ${ui.frameClass(u.cosmetics?.frame)}">${esc(u.avatar)}</div>
-      <div class="grow"><h1 style="margin:0"><span class="${ui.colorClass(u.cosmetics?.color)}">${esc(u.username)}</span> ${ui.titleTag(titleName(u.cosmetics?.title), true)} <a class="btn btn-sm" href="#/u/${encodeURIComponent(u.username)}" style="vertical-align:middle">View public profile</a></h1>
-        <div class="muted">Member since ${new Date(u.createdAt).toLocaleDateString()} · ${ui.glyph('🔥')} ${u.daily.streak}-day streak · <a href="#/pass">${ui.glyph('❄️')} Pass tier ${u.level}${u.pass?.gold ? ' · Gold' : ''}</a>${u.vip ? ` · <a href="#/rewards" class="vip-badge vip-${esc(u.vip.tier.id)}">${u.vip.tier.icon} VIP ${esc(u.vip.tier.name)}</a>` : ''}</div></div>
-      <div class="balance" style="min-width:auto"><span class="coin">${esc(cfg.currencyShort)}</span><span class="amount">${fmt(u.balance)}</span></div>
-    </div>
-    <div class="tabs" style="margin-top:16px">
-      ${[['stats', 'chart', 'Statistics'], ['achievements', 'medal', 'Achievements'], ['history', 'clock', 'History'], ['settings', 'sliders', 'Settings']]
-        .map(([k, ic, v]) => `<button class="btn btn-sm ${k === tab ? 'btn-primary' : ''}" data-tab="${k}"><span class="glyph">${icon(ic)}</span>${v}</button>`).join('')}
-    </div>
-    <div class="tab-body"></div></div>`);
-  root.append(el);
-  $$('[data-tab]', el).forEach((b) => b.addEventListener('click', () => { window.history.replaceState(null, '', '#/profile/' + b.dataset.tab); root.innerHTML = ''; renderProfile(root, b.dataset.tab); }));
-  const body = $('.tab-body', el);
-
-  if (tab === 'stats') {
-    const net = u.net;
-    const winRate = s.rounds ? Math.round((s.wins / s.rounds) * 100) : 0;
-    body.append(html(`<div>
-      <div class="stat-strip">
-        <div class="stat"><div class="k">Rounds</div><div class="v">${fmt(s.rounds)}</div></div>
-        <div class="stat"><div class="k">Win rate</div><div class="v">${winRate}%</div></div>
-        <div class="stat"><div class="k">Total wagered</div><div class="v">${fmt(s.wagered)}</div></div>
-        <div class="stat"><div class="k">Total returned</div><div class="v">${fmt(s.won)}</div></div>
-        <div class="stat"><div class="k">Net result</div><div class="v ${net >= 0 ? 'win' : 'loss'}">${fmtSigned(net)}</div></div>
-        <div class="stat"><div class="k">Biggest win</div><div class="v gold">${fmt(s.biggestWin)}</div></div>
-        <div class="stat"><div class="k">Best multiplier</div><div class="v">${s.bestMultiplier}x</div></div>
-      </div>
-      <div class="panel table-wrap" style="margin-top:16px"><table class="table"><thead><tr><th>Game</th><th>Rounds</th><th>Wagered</th><th>Returned</th><th>Net</th></tr></thead><tbody>
-        ${statRows(s).map(([id, p]) => { const g = GAME_BY_ID[id]; const n = p.won - p.wagered;
-          return `<tr><td>${g ? miniArt(g) : ''}${esc(gameName(id))}</td><td>${p.rounds === undefined ? '' : fmt(p.rounds)}</td><td>${fmt(p.wagered)}</td><td>${fmt(p.won)}</td><td class="${n > 0 ? 'win' : n < 0 ? 'loss' : ''}">${fmtSigned(n)}</td></tr>`; }).join('')}
-      <tr class="me"><td><b>Net result</b></td><td></td><td></td><td></td><td class="${net > 0 ? 'win' : net < 0 ? 'loss' : ''}"><b>${fmtSigned(net)}</b></td></tr>
-        </tbody></table></div>
-        <p class="muted" style="font-size:.85rem">Net result is everything you won back minus everything you bet this season. Free rewards and gifts aren't counted, so it won't match your balance.</p>
-      ${(u.past || []).map((p) => `<div class="panel past-card"><span class="big">🎖️</span><div class="grow"><b>${esc(p.name)}</b>
-        <div class="muted" style="font-size:.88rem">${p.rank ? `Finished <b>#${fmt(p.rank)}</b> of ${fmt(p.of)}` : 'Not ranked'} · final balance ${fmt(p.balance)} · level ${fmt(p.level)} · ${fmt(p.rounds)} rounds · biggest win ${fmt(p.biggestWin)}</div></div>
-        <a class="btn btn-sm" href="#/hall">Hall of Fame</a></div>`).join('')}</div>`));
-  }
-
-  if (tab === 'achievements') {
-    const got = Object.keys(u.achievements).length;
-    body.append(html(`<div><p class="muted">${got} of ${cfg.achievements.length} unlocked. Each one awards bonus ${esc(cfg.currencyShort)}.</p>
-      <div class="ach-grid">${cfg.achievements.map((a) => `<div class="ach ${u.achievements[a.id] ? 'unlocked' : 'locked'}">
-        <div class="ai">${a.icon}</div><div><b>${esc(a.name)}</b><small>${esc(a.desc)}</small><br>
-        <small class="gold">+${fmt(a.reward)} ${esc(cfg.currencyShort)}${u.achievements[a.id] ? ' · ✔ ' + new Date(u.achievements[a.id]).toLocaleDateString() : ''}</small></div></div>`).join('')}
-      </div></div>`));
-  }
-
-  if (tab === 'history') {
-    body.append(html(`<div class="panel table-wrap"><div class="spinner"></div></div>`));
-    try {
-      const { history } = await api.get('/api/history');
-      $('.table-wrap', body).innerHTML = history.length ? `<table class="table"><thead><tr><th>When</th><th>Game</th><th>Bet</th><th>Payout</th><th>Profit</th><th>Details</th></tr></thead><tbody>
-        ${history.map((h) => { const p = h.payout - h.bet; const g = GAME_BY_ID[h.game];
-          return `<tr><td class="muted">${ui.timeAgo(h.t)}</td><td>${g ? miniArt(g) + g.name : esc(gameName(h.game))}</td><td>${fmt(h.bet)}</td><td>${fmt(h.payout)}</td>
-          <td class="${p > 0 ? 'win' : p < 0 ? 'loss' : ''}">${fmtSigned(p)}</td><td class="muted">${esc(h.details || '')}</td></tr>`; }).join('')}
-        </tbody></table>` : '<p class="muted">No rounds played yet. Go try a game!</p>';
-    } catch (e) { $('.table-wrap', body).innerHTML = `<p class="loss">${esc(e.message)}</p>`; }
-  }
-
-  if (tab === 'settings') {
-    const rem = reminderMinutes();
-    const sEl = html(`<div class="two-col">
-      <div class="panel"><h3>Avatar</h3><div class="avatar-pick">${[...cfg.avatars, ...(cfg.shop || []).filter((i) => i.slot === 'avatar' && (u.cosmetics?.owned || []).includes(i.id)).map((i) => i.value)]
-        .map((a) => `<button class="${a === u.avatar ? 'on' : ''}" data-a="${a}">${a}</button>`).join('')}</div>
-        <p class="muted" style="font-size:.85rem">Want rarer avatars, frames or a colored name? <a href="#/shop">Visit the shop</a>.</p>
-        <h3 style="margin-top:22px">Sound</h3><div class="seg" id="snd"><button data-v="on" class="${sound.enabled ? 'on' : ''}">On</button><button data-v="off" class="${sound.enabled ? '' : 'on'}">Off</button></div>
-        <h3 style="margin-top:22px">Break reminders</h3><p class="muted" style="margin-top:0">Get a reminder showing your play time and session result.</p>
-        <div class="seg" id="rem">${[[0, 'Off'], [15, '15 min'], [30, '30 min'], [60, '60 min']].map(([v, l]) => `<button data-v="${v}" class="${rem === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <p class="muted" style="font-size:.85rem">This session: ${Math.round((Date.now() - session.start) / 60000)} min played · result ${fmtSigned(session.net)} ${esc(cfg.currencyShort)}</p>
-      </div>
-      <div class="panel"><h3>Change password</h3>
-        <form id="pw"><label class="field"><span>Current password</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
-        <label class="field"><span>New password</span><input class="input" type="password" name="next" autocomplete="new-password" minlength="8"></label>
-        <div class="form-error"></div><button class="btn btn-purple" type="submit">Update password</button></form>
-        <h3 style="margin-top:22px">Account</h3><button class="btn btn-red" id="logout">Log out</button>
-        <p class="muted" style="font-size:.85rem;margin-top:18px">${esc(cfg.currencyName)} are fictional and have no value. They can never be bought, sold, or exchanged.</p>
-      </div></div>`);
-    body.append(sEl);
-    $$('.avatar-pick button', sEl).forEach((b) => b.addEventListener('click', async () => {
-      try {
-        const r = await api.post('/api/profile', { avatar: b.dataset.a });
-        state.user = r.user; sound.click(); updateNavAvatar();
-        $$('.avatar-pick button', sEl).forEach((x) => x.classList.toggle('on', x === b));
-        $('.big-avatar', el).textContent = r.user.avatar;
-      } catch (e) { ui.toastError(e); }
-    }));
-    $$('#snd button', sEl).forEach((b) => b.addEventListener('click', () => {
-      if ((b.dataset.v === 'on') !== sound.enabled) toggleSound();
-      $$('#snd button', sEl).forEach((x) => x.classList.toggle('on', x === b));
-    }));
-    $$('#rem button', sEl).forEach((b) => b.addEventListener('click', () => {
-      localStorage.setItem('vc_reminder', b.dataset.v);
-      session.lastReminder = Date.now(); sessionStorage.setItem('vc_session_last', session.lastReminder);
-      $$('#rem button', sEl).forEach((x) => x.classList.toggle('on', x === b));
-      sound.click();
-    }));
-    $('#pw', sEl).addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      try {
-        await api.post('/api/password', { current: f.current.value, next: f.next.value });
-        f.reset(); $('.form-error', f).textContent = '';
-        ui.toast('Password updated. Other devices were signed out.', { icon: '🔒', type: 'success' });
-      } catch (ex) { $('.form-error', f).textContent = ex.message; }
-    });
-    $('#logout', sEl).addEventListener('click', async () => {
-      try { await api.post('/api/logout'); } catch { /* ignore */ }
-      state.user = null;
-      if (location.hash === '' || location.hash === '#/') render(); else location.hash = '#/';
-    });
-  }
-}
 
 // -------------------------------- Router -------------------------------------
 async function render() {
@@ -872,7 +934,11 @@ async function render() {
     const g = GAME_BY_ID[parts[1]];
     document.title = `${g.name} · Velvet Casino Arcade`;
     playing = makeCtx();
+    const solo = GAMES.includes(g);
+    if (solo) playing.gameId = g.id;
     state.cleanup = g.mount(view, playing) || null;
+    const controls = solo && $('.controls', view);
+    if (controls) { controls.append(html(`<div class="gs-strip" id="gs-strip" data-g="${g.id}" aria-live="polite"></div>`)); paintGameSession(g.id); }
     // Every game page: how to play (with its odds) and the favorite star.
     const head = $('.game-head', view);
     if (head) {
@@ -887,14 +953,22 @@ async function render() {
   // Each render gets its own root; a stale async render appends into a detached node harmlessly.
   const root = html('<div></div>');
   view.append(root);
-  if (page === 'leaderboard') return renderLeaderboard(root);
-  if (page === 'admin') return renderAdmin(root, { state });
-  if (page === 'profile') return renderProfile(root, parts[1] || 'stats');
+  if (page === 'leaderboard') { document.title = 'Leaderboard · Velvet Casino Arcade'; return renderLeaderboard(root, parts[1], { state }); }
+  if (page === 'admin') return renderAdmin(root, { state, gameName });
+  if (page === 'profile') {
+    document.title = 'Your profile · Velvet Casino Arcade';
+    return renderProfile(root, parts[1] || 'stats', {
+      state, gameById: GAME_BY_ID, gameName, statRows, titleName,
+      reminderMinutes, setReminder, sessionInfo, toggleSound, setMotionOn, updateNavAvatar, logout,
+    });
+  }
   const pageCtx = () => ({ ...makeCtx(), setBalance, showUnlocked, sendGift });
-  if (page === 'shop') return renderShop(root, { state, setBalance, showUnlocked, onChange: updateNavAvatar });
+  const titled = (t) => { document.title = `${t} · Velvet Casino Arcade`; };
+  if (page === 'shop') { titled('Shop'); return renderShop(root, { state, setBalance, showUnlocked, onChange: updateNavAvatar }); }
   if (page === 'u' && parts[1]) {
     let name = parts[1];
     try { name = decodeURIComponent(name); } catch { /* keep raw */ }
+    titled(name.slice(0, 16));
     return renderPlayer(root, name, {
       state, ctx: pageCtx(), onChange: updateFriendsBadge,
       gameName, gameIcon: (id) => (GAME_BY_ID[id] ? GAME_BY_ID[id].icon : '🎲'),
@@ -907,11 +981,13 @@ async function render() {
     return;
   }
   if (page === 'friends') {
+    titled('Friends');
     const cleanup = await renderFriends(root, { state, ctx: pageCtx(), onChange: updateFriendsBadge });
     if (root.isConnected) state.cleanup = cleanup; else cleanup();
     return;
   }
   if (page === 'rewards') {
+    titled('Rewards');
     return renderRewards(root, {
       state, setBalance, showUnlocked, trackRound, showProgress,
       onChange: () => { updateRewardsDot(); updateLevelChip(); },
@@ -924,7 +1000,7 @@ async function render() {
     if (root.isConnected) state.cleanup = cleanup; else cleanup();
     return;
   }
-  if (page === 'hall') return renderHall(root, { state });
+  if (page === 'hall') { titled('Hall of Fame'); return renderHall(root, { state }); }
   if (page === 'help') {
     document.title = 'Help center · Velvet Casino Arcade';
     return renderHelp(root, { state, tab: parts[1], games: GAMES, liveGames: LIVE_GAMES });
@@ -932,9 +1008,16 @@ async function render() {
   return renderLobby(root);
 }
 
+function syncSound() {
+  const b = $('#sound-btn'), on = sound.enabled;
+  b.innerHTML = icon(on ? 'sound' : 'mute');
+  b.setAttribute('aria-pressed', on);
+  b.dataset.tip = on ? 'Sound: on' : 'Sound: off';
+}
 function toggleSound() {
   const on = sound.toggle();
-  $('#sound-btn').innerHTML = icon(on ? 'sound' : 'mute');
+  syncSound();
+  return on;
 }
 
 // ✨ button: animations on/off. Devices set to "reduce motion" start with them off, so ask once.
@@ -942,12 +1025,26 @@ function syncMotion() {
   const on = !fx.reduced(), b = $('#motion-btn');
   b.classList.toggle('off', !on);
   b.setAttribute('aria-pressed', on);
-  b.title = on ? 'Animations: on' : 'Animations: off';
+  b.removeAttribute('title');
+  b.dataset.tip = on ? 'Animations: on' : 'Animations: off';
 }
+function setMotionOn(on) { fx.setMotion(on); syncMotion(); }
 function toggleMotion() {
-  fx.setMotion(fx.reduced());
-  syncMotion();
+  setMotionOn(fx.reduced());
   ui.toast(fx.reduced() ? 'Animations are off.' : 'Animations are on.', { icon: '✨' });
+}
+
+async function logout() {
+  try { await api.post('/api/logout'); } catch { /* the cookie is cleared either way below */ }
+  state.user = null;
+  ui.closePopover();
+  if (location.hash === '' || location.hash === '#/') render(); else location.hash = '#/';
+}
+
+// Which lobby shelves a game is on, for search ("Cards · Quick play").
+function tags(id) {
+  const names = FILTERS.filter(([k, , ids]) => k !== 'all' && ids && ids.includes(id)).map(([, label]) => label);
+  return names.length ? names.join(' · ') : 'Game';
 }
 let motionAsked = false;
 function askMotion() {
@@ -955,7 +1052,7 @@ function askMotion() {
   motionAsked = true;
   ui.modal({
     icon: '✨', title: 'Turn on animations?',
-    body: 'Your device is set to reduce motion, so spins, dice rolls and win effects are switched off here. You can change this any time with the sparkle button at the top.',
+    body: 'Your device is set to reduce motion, so spins, dice rolls and win effects are switched off here. You can change this any time from the menu under your avatar, or in Profile → Settings.',
     buttons: [{ label: 'Keep them off', value: 'off' }, { label: 'Turn on', cls: 'btn-primary', value: 'on' }],
     dismissable: false,
   }).then((v) => { fx.setMotion(v === 'on'); syncMotion(); });
@@ -996,8 +1093,13 @@ async function boot() {
   $$('[data-cur-name]').forEach((x) => (x.textContent = state.config.currencyName));
   $$('[data-year]').forEach((x) => (x.textContent = new Date().getFullYear()));
   initChat({ state, setBalance, showUnlocked, sendGift, gameName, isGame: (id) => !!GAME_BY_ID[id] });
+  ui.installTips();
+  initNotify({ state, claimDaily });
+  initAccount({ state, toggleSound, setMotionOn, logout, sessionInfo, openPalette, titleName });
+  initPalette({ state, games: GAMES, liveGames: LIVE_GAMES, openChat, claimDaily, toggleSound, setMotionOn, tags });
+  initPeek({ state, gameName });
   $('#balance .coin').textContent = state.config.currencyShort;
-  $('#sound-btn').innerHTML = icon(sound.enabled ? 'sound' : 'mute');
+  syncSound();
   $('#sound-btn').addEventListener('click', toggleSound);
   $('#motion-btn').addEventListener('click', toggleMotion);
   syncMotion();
@@ -1014,7 +1116,7 @@ async function boot() {
   window.addEventListener('hashchange', navigate);
   await render();
   if (state.user?.welcome) setTimeout(() => seasonWelcome(state), 900);
-  else if (state.user?.daily.available) setTimeout(() => ui.toast(`Your daily reward is ready! Tap ${ui.glyph('🎁')} to claim.`, { icon: '🎁', type: 'gold', ms: 5000 }), 800);
+  else if (state.user?.daily.available) setTimeout(() => ui.toast('Your daily reward is ready!', { icon: '🎁', type: 'gold', ms: 6000, action: { label: 'Claim now', run: claimDaily } }), 800);
 }
 
 boot();
