@@ -88,7 +88,28 @@ function createAdmin({ db, cfg, getLive }) {
 
   const log = () => db.data.adminLog || [];
 
-  return { isAdmin, banInfo, list, ban, unban, log, note: addLog, DURATIONS };
+  // Numbers for the dashboard at the top of the admin page. extra: counts from other modules.
+  function stats(extra = {}) {
+    const now = Date.now();
+    const users = Object.values(db.data.users);
+    const perGame = {};
+    let rounds = 0, wagered = 0, circulation = 0, activeToday = 0, newThisWeek = 0, banned = 0;
+    for (const u of users) {
+      const s = u.stats || {};
+      circulation += u.balance || 0;
+      rounds += s.rounds || 0;
+      wagered += s.wagered || 0;
+      if ((u.lastSeen || u.createdAt || 0) > now - 86400e3) activeToday++;
+      if ((u.createdAt || 0) > now - 7 * 86400e3) newThisWeek++;
+      if (banInfo(u)) banned++;
+      for (const [id, g] of Object.entries(s.perGame || {})) perGame[id] = (perGame[id] || 0) + (g.rounds || 0);
+    }
+    const topGames = Object.entries(perGame).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id, n]) => ({ id, rounds: n }));
+    const live = getLive();
+    return { players: users.length, online: live ? live.onlineCount() : 0, banned, activeToday, newThisWeek, rounds, wagered, circulation, topGames, ...extra };
+  }
+
+  return { isAdmin, banInfo, list, ban, unban, log, stats, note: addLog, DURATIONS };
 }
 
 module.exports = createAdmin;
