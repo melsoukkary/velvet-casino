@@ -11,9 +11,11 @@
   <link rel="stylesheet" href="/css/polish.css">
   <link rel="stylesheet" href="/css/features.css">
   <link rel="stylesheet" href="/css/season.css">
+  <link rel="stylesheet" href="/css/premium.css">
   <script type="module" src="/js/app.js"></script>
 </head>
 <body>
+  <div class="progress-bar" id="progress" aria-hidden="true"></div>
   <div class="notice-bar" role="note">
     <strong>Play-money only.</strong> <span data-cur-name>Velvet Bucks</span> are fictional, have no cash value and can't be bought, sold or cashed out.
   </div>
@@ -24,27 +26,29 @@
       <span class="brand-text">Velvet<span> Casino</span></span>
     </a>
     <nav class="nav-links">
-      <a href="#/" data-nav="lobby"><span class="ico" data-icon="lobby"></span><span class="lbl">Lobby</span></a>
-      <a href="#/pass" data-nav="pass" class="rewards-link"><span class="ico" data-icon="pass"></span><span class="lbl">Pass</span><span class="nav-dot" id="pass-dot" hidden></span></a>
-      <a href="#/rewards" data-nav="rewards" class="rewards-link"><span class="ico" data-icon="rewards"></span><span class="lbl">Rewards</span><span class="nav-dot" id="rewards-dot" hidden></span></a>
-      <a href="#/friends" data-nav="friends"><span class="ico" data-icon="friends"></span><span class="lbl">Friends</span><span class="nav-badge" id="friends-badge" hidden>0</span></a>
-      <a href="#/shop" data-nav="shop"><span class="ico" data-icon="shop"></span><span class="lbl">Shop</span></a>
-      <a href="#/leaderboard" data-nav="leaderboard"><span class="ico" data-icon="trophy"></span><span class="lbl">Leaders</span></a>
-      <a href="#/profile" data-nav="profile"><span class="ico" data-icon="user"></span><span class="lbl">Profile</span></a>
-      <a href="#/admin" data-nav="admin" id="admin-link" class="admin-link" hidden><span class="ico" data-icon="shield"></span><span class="lbl">Admin</span></a>
+      <a href="#/" data-nav="lobby" data-tip="Lobby" data-tip-compact><span class="ico" data-icon="lobby"></span><span class="lbl">Lobby</span></a>
+      <a href="#/pass" data-nav="pass" class="rewards-link" data-tip="Season Pass" data-tip-compact><span class="ico" data-icon="pass"></span><span class="lbl">Pass</span><span class="nav-dot" id="pass-dot" hidden></span></a>
+      <a href="#/rewards" data-nav="rewards" class="rewards-link" data-tip="Rewards" data-tip-compact><span class="ico" data-icon="rewards"></span><span class="lbl">Rewards</span><span class="nav-dot" id="rewards-dot" hidden></span></a>
+      <a href="#/friends" data-nav="friends" data-tip="Friends" data-tip-compact><span class="ico" data-icon="friends"></span><span class="lbl">Friends</span><span class="nav-badge" id="friends-badge" hidden>0</span></a>
+      <a href="#/shop" data-nav="shop" data-tip="Shop" data-tip-compact><span class="ico" data-icon="shop"></span><span class="lbl">Shop</span></a>
+      <a href="#/leaderboard" data-nav="leaderboard" data-tip="Leaderboard" data-tip-compact><span class="ico" data-icon="trophy"></span><span class="lbl">Leaders</span></a>
+      <a href="#/profile" data-nav="profile" data-tip="Profile" data-tip-compact><span class="ico" data-icon="user"></span><span class="lbl">Profile</span></a>
+      <a href="#/admin" data-nav="admin" id="admin-link" class="admin-link" hidden data-tip="Admin" data-tip-compact><span class="ico" data-icon="shield"></span><span class="lbl">Admin</span></a>
     </nav>
     <div class="nav-right">
       <span class="online" id="online" title="Players online"><i></i><b>0</b><span class="lbl"> online</span></span>
+      <button class="icon-btn search-btn" id="search-btn" type="button" aria-label="Search games, pages and players" aria-haspopup="dialog"><span data-icon="search"></span><span class="sb-lbl">Search</span><kbd class="sb-key">Ctrl K</kbd></button>
       <button class="icon-btn chat-btn" id="chat-btn" title="Live chat" aria-label="Live chat" aria-expanded="false" hidden><span data-icon="chat"></span><span class="chat-badge" id="chat-badge" hidden>0</span></button>
+      <button class="icon-btn bell-btn" id="bell-btn" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" data-tip="Notifications"><span data-icon="bell"></span><span class="bell-badge" id="bell-badge" hidden></span></button>
       <button class="icon-btn gift" id="daily-btn" title="Daily reward" aria-label="Daily reward"><span data-icon="gift"></span><span class="dot" hidden></span></button>
-      <button class="icon-btn" id="sound-btn" title="Toggle sound" aria-label="Toggle sound"></button>
-      <button class="icon-btn" id="motion-btn" title="Animations" aria-label="Animations" aria-pressed="true"><span data-icon="motion"></span></button>
+      <button class="icon-btn" id="sound-btn" type="button" aria-label="Sound" aria-pressed="true"></button>
+      <button class="icon-btn" id="motion-btn" type="button" aria-label="Animations" aria-pressed="true"><span data-icon="motion"></span></button>
       <div class="balance" id="balance" title="Your balance (fictional currency)">
         <span class="coin">VB</span>
         <span class="amount" id="balance-amount">0</span>
       </div>
       <a class="level-chip" href="#/pass" id="level-chip" title="Your Season Pass tier">Tier 1</a>
-      <a class="avatar-btn" href="#/profile" id="nav-avatar" aria-label="Profile">🦊</a>
+      <button class="avatar-btn" type="button" id="nav-avatar" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false">🦊</button>
     </div>
   </header>
 
